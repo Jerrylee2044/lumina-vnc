@@ -132,6 +132,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('X509Plain session badge shown', info2.badges.some((b) => b.includes('X509Plain')), JSON.stringify(info2.badges));
   check('remote framebuffer rendered through TLS bridge', info2.canvas === '800x600' && info2.lit > info2.total * 0.2 && info2.colors > 30, `lit ${info2.lit}/${info2.total}, colors ${info2.colors}`);
   await page.screenshot({ path: path.join(art, 'x509-session.png') });
+  const x509Stats = await page.evaluate(() => new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), 5000);
+    const off = window.lumina.vnc.onStats((s) => { clearTimeout(timer); off(); resolve(s); });
+  }));
+  check('X509Plain live traffic stats reach the renderer', Boolean(x509Stats && (x509Stats.totalRx > 0 || x509Stats.totalTx > 0)), JSON.stringify(x509Stats && { rxRate: x509Stats.rxRate, txRate: x509Stats.txRate, totalRx: x509Stats.totalRx, totalTx: x509Stats.totalTx }));
 
   const saved = JSON.parse(fs.readFileSync(path.join(userData, 'connections.json'), 'utf8'))[0];
   const encPass = saved.passwordEnc || '';

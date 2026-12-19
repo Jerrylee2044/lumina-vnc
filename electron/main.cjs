@@ -339,6 +339,8 @@ function wireEvents() {
       sendToRenderer('vnc:closed', payload);
     } else if (channel === 'proxy:tls') {
       sendToRenderer('vnc:tls', payload);
+    } else if (channel === 'proxy:stats') {
+      sendToRenderer('vnc:stats', payload);
     } else {
       sendToRenderer(channel, payload);
     }

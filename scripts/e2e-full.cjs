@@ -100,6 +100,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const authAgain = await page.locator('.session-workspace.active .auth-card').count();
   check('saved password reconnects without auth prompt', authAgain === 0 && server.stats.authSuccesses === 2, `authSuccesses=${server.stats.authSuccesses}`);
   await page.waitForTimeout(500);
+  const liveStats = await page.evaluate(() => new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), 5000);
+    const off = window.lumina.vnc.onStats((s) => { clearTimeout(timer); off(); resolve(s); });
+  }));
+  check('live traffic stats reach the renderer', Boolean(liveStats && (liveStats.totalRx > 0 || liveStats.totalTx > 0)), JSON.stringify(liveStats && { rxRate: liveStats.rxRate, txRate: liveStats.txRate, totalRx: liveStats.totalRx, totalTx: liveStats.totalTx }));
 
   /* ---------- 3. pointer + keyboard input mapping ---------- */
   const canvas = page.locator('.session-workspace.active .vnc-target canvas');

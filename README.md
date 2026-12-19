@@ -194,12 +194,12 @@ npm run dist:dir          # 生成 release/linux-unpacked
 ```bash
 npm run build              # TypeScript 检查 + Vite 生产构建
 npm run test:demo          # 演示流程端到端测试（17 项）
-npm run test:full          # 模拟 VNC 服务：认证/输入/多标签/全屏/导入导出（30 项）
+npm run test:full          # 模拟 VNC 服务：认证/输入/多标签/全屏/导入导出（31 项）
 npm run test:reconnect     # 断线自动重连、SSH 错误提示（7 项）
-npm run test:x509          # 本地模拟 X509Plain 服务器：SNI/CA/认证失败重试/探测（14 项）
+npm run test:x509          # 本地模拟 X509Plain 服务器：SNI/CA/认证失败重试/探测（15 项）
 npm run test:provision     # 一键初始化远程桌面端到端测试（需要可 SSH 登录的测试目标）
 npm run test:packaged      # 已安装的打包版本冒烟测试（3 项，需先 install-local.sh）
-npm test                   # 前四项串行执行（共 68 项）
+npm test                   # 前四项串行执行（共 70 项）
 npm run mock-vnc -- --port 5901 --auth vnc --fail-first
 ```
 
