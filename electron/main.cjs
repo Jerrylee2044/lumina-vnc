@@ -1,0 +1,407 @@
+const { app, BrowserWindow, ipcMain, dialog, clipboard, shell, Menu } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const { Store } = require('./store.cjs');
+const { ProxyManager } = require('./proxy.cjs');
+const { SshTunnelManager } = require('./ssh.cjs');
+const { SshForwardManager } = require('./ssh-forward.cjs');
+const { Provisioner } = require('./provision.cjs');
+const { probe } = require('./diagnostics.cjs');
+const { DemoVncServer } = require('./demo-server.cjs');
+
+app.setName('Lumina VNC');
+const userDataOverride = process.env.LUMINA_USER_DATA;
+const userDataDir = userDataOverride
+  ? path.resolve(userDataOverride)
+  : path.join(app.getPath('appData'), 'lumina-vnc');
+app.setPath('userData', userDataDir);
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+}
+
+let mainWindow = null;
+let store = null;
+let proxyManager = null;
+let sshManager = null;
+let forwardManager = null;
+let provisioner = null;
+let demoServer = null;
+let pendingQuickTarget = null;
+const proxyTunnels = new Map();
+const proxyForwards = new Map();
+
+const isDev = !app.isPackaged;
+const devServerUrl = process.env.VITE_DEV_SERVER_URL || '';
+const isE2E = process.env.LUMINA_E2E === '1';
+
+function sendToRenderer(channel, payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(channel, payload);
+  }
+}
+
+function register(channel, fn) {
+  ipcMain.handle(channel, async (event, ...args) => {
+    try {
+      return await fn(event, ...args);
+    } catch (err) {
+      console.error(`[ipc:${channel}]`, err);
+      throw new Error((err && (err.friendly || err.message)) || '操作失败');
+    }
+  });
+}
+
+function getWindow(event) {
+  return BrowserWindow.fromWebContents(event.sender);
+}
+
+function ensureDemoServer() {
+  if (demoServer) return demoServer;
+  demoServer = new DemoVncServer({ host: '127.0.0.1', port: 0 });
+  return demoServer;
+}
+
+function parseQuickTargetFromArgv(argv) {
+  const args = argv.slice(1);
+  for (const raw of args) {
+    if (!raw || raw.startsWith('-')) continue;
+    if (raw === '.' || raw.endsWith('.js') || raw.endsWith('.cjs') || raw.endsWith('.mjs')) continue;
+    if (/^vnc:\/\//i.test(raw)) return raw;
+    if (/^[A-Za-z0-9_.\-[\]:@]+$/.test(raw) && /[.:@]/.test(raw)) return raw;
+  }
+  return null;
+}
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 1040,
+    minHeight: 680,
+    show: false,
+    frame: false,
+    backgroundColor: '#06070d',
+    title: 'Lumina VNC',
+    icon: path.join(__dirname, 'assets', 'icon-256.png'),
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      spellcheck: false,
+      backgroundThrottling: false,
+      webSecurity: true,
+    },
+  });
+
+  Menu.setApplicationMenu(null);
+
+  if (devServerUrl) {
+    mainWindow.loadURL(devServerUrl);
+  } else {
+    mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+  }
+
+  mainWindow.once('ready-to-show', () => {
+    if (!isE2E || process.env.LUMINA_E2E_SHOW === '1') {
+      mainWindow.show();
+      if (pendingQuickTarget) {
+        sendToRenderer('app:quick-target', pendingQuickTarget);
+        pendingQuickTarget = null;
+      }
+    }
+  });
+
+  mainWindow.on('maximize', () => sendToRenderer('window:maximized', true));
+  mainWindow.on('unmaximize', () => sendToRenderer('window:maximized', false));
+  mainWindow.on('enter-full-screen', () => sendToRenderer('window:fullscreen', true));
+  mainWindow.on('leave-full-screen', () => sendToRenderer('window:fullscreen', false));
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    const allowed = devServerUrl && url.startsWith(devServerUrl);
+    if (!allowed) event.preventDefault();
+  });
+
+  if (process.env.LUMINA_DEVTOOLS === '1') {
+    mainWindow.webContents.openDevTools({ mode: 'detach' });
+  }
+}
+
+function registerIpc() {
+  register('app:info', () => {
+    const secret = store.secretBackend();
+    return {
+      name: 'Lumina VNC',
+      version: app.getVersion(),
+      electron: process.versions.electron,
+      chrome: process.versions.chrome,
+      node: process.versions.node,
+      platform: process.platform,
+      arch: process.arch,
+      dataDir: userDataDir,
+      secretBackend: secret.backend,
+      secretSecure: secret.secure,
+      isDev,
+    };
+  });
+
+  register('app:open-external', (_event, url) => {
+    if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) throw new Error('仅支持打开 http/https 链接');
+    return shell.openExternal(url);
+  });
+
+  register('window:minimize', (event) => {
+    getWindow(event)?.minimize();
+    return { ok: true };
+  });
+  register('window:toggle-maximize', (event) => {
+    const win = getWindow(event);
+    if (!win) return { maximized: false };
+    if (win.isMaximized()) win.unmaximize();
+    else win.maximize();
+    return { maximized: win.isMaximized() };
+  });
+  register('window:close', (event) => {
+    getWindow(event)?.close();
+    return { ok: true };
+  });
+  register('window:set-fullscreen', (event, value) => {
+    const win = getWindow(event);
+    if (!win) return { fullscreen: false };
+    const next = typeof value === 'boolean' ? value : !win.isFullScreen();
+    win.setFullScreen(next);
+    return { fullscreen: next };
+  });
+
+  register('connections:list', () => store.listConnections());
+  register('connections:save', (_event, connection) => store.saveConnection(connection));
+  register('connections:remove', (_event, id) => store.removeConnection(id));
+  register('connections:reveal-password', (_event, id) => store.revealPassword(id));
+  register('connections:set-password', (_event, id, password) => store.setPassword(id, password));
+  register('connections:touch', (_event, id) => store.touchConnection(id));
+
+  register('settings:get', () => store.getSettings());
+  register('settings:save', (_event, patch) => store.saveSettings(patch));
+
+  register('history:list', () => store.listHistory());
+  register('history:add', (_event, entry) => store.addHistory(entry));
+  register('history:clear', () => store.clearHistory());
+
+  register('data:export', (event) => store.exportData(getWindow(event)));
+  register('data:import', (event) => store.importData(getWindow(event)));
+
+  register('diagnostics:probe', (_event, options) => probe(options || {}));
+
+  register('clipboard:read-text', () => clipboard.readText());
+  register('clipboard:write-text', (_event, text) => {
+    clipboard.writeText(String(text == null ? '' : text));
+    return { ok: true };
+  });
+
+  register('files:save-png', async (event, { dataUrl, suggestedName } = {}) => {
+    if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/png;base64,')) {
+      throw new Error('无效的 PNG 数据');
+    }
+    const safeName = String(suggestedName || 'lumina-screenshot.png').replace(/[\\/:*?"<>|]/g, '_');
+    const result = await dialog.showSaveDialog(getWindow(event), {
+      title: '保存屏幕截图',
+      defaultPath: path.join(app.getPath('pictures'), safeName),
+      filters: [{ name: 'PNG 图片', extensions: ['png'] }],
+    });
+    if (result.canceled || !result.filePath) return { saved: false };
+    const buffer = Buffer.from(dataUrl.slice('data:image/png;base64,'.length), 'base64');
+    fs.writeFileSync(result.filePath, buffer);
+    return { saved: true, path: result.filePath };
+  });
+
+  register('files:save-video', async (event, { bytes, suggestedName } = {}) => {
+    if (!bytes || typeof bytes.byteLength !== 'number') throw new Error('无效的录制数据');
+    const safeName = String(suggestedName || 'lumina-recording.webm').replace(/[\\/:*?"<>|]/g, '_');
+    const result = await dialog.showSaveDialog(getWindow(event), {
+      title: '保存会话录像',
+      defaultPath: path.join(app.getPath('videos'), safeName),
+      filters: [{ name: 'WebM 视频', extensions: ['webm'] }],
+    });
+    if (result.canceled || !result.filePath) return { saved: false };
+    fs.writeFileSync(result.filePath, Buffer.from(bytes));
+    return { saved: true, path: result.filePath };
+  });
+
+  register('vnc:open', async (_event, options = {}) => {
+    let targetHost = String(options.host || '').trim();
+    let targetPort = Number.parseInt(options.port, 10) || 5900;
+    let tunnelId = null;
+    let forwardId = null;
+    const isDemo = Boolean(options.demo);
+
+    if (isDemo) {
+      const server = ensureDemoServer();
+      const info = server.port ? { port: server.port } : await server.start();
+      targetHost = '127.0.0.1';
+      targetPort = info.port;
+    } else if (options.ssh && options.ssh.enabled) {
+      if (options.ssh.authMode === 'password') {
+        const creds = options.connectionId ? store.getSshPassword(options.connectionId) : null;
+        if (!creds || !creds.password) {
+          throw new Error('未找到已保存的 SSH 密码，请在连接编辑器中重新填写 SSH 密码后再试。');
+        }
+        const fw = await forwardManager.open({
+          host: options.ssh.host,
+          port: options.ssh.port,
+          username: options.ssh.user,
+          password: creds.password,
+          targetHost: targetHost || '127.0.0.1',
+          targetPort,
+          timeoutMs: Math.max(8000, options.timeoutMs || 15000),
+        });
+        forwardId = fw.forwardId;
+        targetHost = '127.0.0.1';
+        targetPort = fw.localPort;
+      } else {
+        const tunnel = await sshManager.open(options.ssh, targetHost, targetPort);
+        tunnelId = tunnel.tunnelId;
+        targetHost = '127.0.0.1';
+        targetPort = tunnel.localPort;
+      }
+    }
+
+    let proxy;
+    try {
+      proxy = await proxyManager.open({
+        host: targetHost,
+        port: targetPort,
+        timeoutMs: options.timeoutMs || 10000,
+        label: options.label || `${options.host || 'demo'}:${options.port || 0}`,
+        security: {
+          ...(options.security || { mode: 'auto' }),
+          serverName: options.host || (options.security && options.security.serverName) || '',
+        },
+      });
+    } catch (err) {
+      if (tunnelId) sshManager.close(tunnelId);
+      if (forwardId) forwardManager.close(forwardId);
+      throw err;
+    }
+
+    if (tunnelId) proxyTunnels.set(proxy.proxyId, tunnelId);
+    if (forwardId) proxyForwards.set(proxy.proxyId, forwardId);
+    return {
+      proxyId: proxy.proxyId,
+      wsUrl: proxy.wsUrl,
+      isDemo,
+      target: proxy.target,
+    };
+  });
+
+  register('vnc:close', (_event, proxyId) => {
+    const result = proxyManager.close(proxyId);
+    const tunnelId = proxyTunnels.get(proxyId);
+    if (tunnelId) {
+      proxyTunnels.delete(proxyId);
+      sshManager.close(tunnelId);
+    }
+    const forwardId = proxyForwards.get(proxyId);
+    if (forwardId) {
+      proxyForwards.delete(proxyId);
+      forwardManager.close(forwardId);
+    }
+    return result;
+  });
+
+  register('provision:run', (_event, options) => provisioner.run(options || {}));
+  register('provision:cancel', (_event, jobId) => provisioner.cancel(jobId));
+}
+
+function wireEvents() {
+  proxyManager = new ProxyManager((channel, payload) => {
+    if (channel === 'proxy:closed') {
+      const tunnelId = proxyTunnels.get(payload.proxyId);
+      if (tunnelId) {
+        proxyTunnels.delete(payload.proxyId);
+        sshManager.close(tunnelId);
+      }
+      const forwardId = proxyForwards.get(payload.proxyId);
+      if (forwardId) {
+        proxyForwards.delete(payload.proxyId);
+        forwardManager.close(forwardId);
+      }
+      sendToRenderer('vnc:closed', payload);
+    } else if (channel === 'proxy:tls') {
+      sendToRenderer('vnc:tls', payload);
+    } else {
+      sendToRenderer(channel, payload);
+    }
+  });
+  sshManager = new SshTunnelManager((channel, payload) => {
+    sendToRenderer(channel, payload);
+  });
+  forwardManager = new SshForwardManager((channel, payload) => {
+    sendToRenderer(channel, payload);
+  });
+  provisioner = new Provisioner({
+    emit: (event) => sendToRenderer('provision:event', event),
+    store,
+    forwardManager,
+  });
+}
+
+app.on('second-instance', (_event, argv) => {
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  }
+  const target = parseQuickTargetFromArgv(argv);
+  if (target) {
+    if (mainWindow && !mainWindow.webContents.isLoading()) sendToRenderer('app:quick-target', target);
+    else pendingQuickTarget = target;
+  }
+});
+
+app.whenReady().then(() => {
+  store = new Store(userDataDir);
+  wireEvents();
+  registerIpc();
+
+  try {
+    pendingQuickTarget = parseQuickTargetFromArgv(process.argv);
+  } catch {
+    pendingQuickTarget = null;
+  }
+
+  createWindow();
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on('window-all-closed', () => {
+  app.quit();
+});
+
+app.on('before-quit', () => {
+  try {
+    proxyManager?.closeAll();
+  } catch {}
+  try {
+    sshManager?.closeAll();
+  } catch {}
+  try {
+    forwardManager?.closeAll();
+  } catch {}
+  try {
+    demoServer?.close();
+  } catch {}
+});

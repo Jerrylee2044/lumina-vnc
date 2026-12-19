@@ -1,0 +1,445 @@
+/* ----------------------------- Provision wizard ----------------------------- */
+
+.provision-note p {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+.provision-note code {
+  font-family: var(--font-mono);
+  font-size: 0.94em;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--surface-hover);
+  color: var(--text-2);
+}
+
+.provision-requirements {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 11px 13px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.provision-requirements > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--accent-1);
+}
+
+.provision-requirements strong {
+  display: block;
+  font-size: 12px;
+  font-weight: 620;
+  color: var(--text);
+}
+
+.provision-requirements span {
+  display: block;
+  margin-top: 1px;
+  color: var(--text-2);
+}
+
+.provision-requirements code {
+  font-family: var(--font-mono);
+  font-size: 0.94em;
+  margin: 0 2px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--surface-hover);
+}
+
+/* ----------------------------- Running ----------------------------- */
+
+.provision-running-body {
+  gap: 13px;
+}
+
+.provision-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.provision-progress-head strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 640;
+}
+
+.provision-progress-head span {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+}
+
+.provision-progress-pct {
+  font-family: var(--font-mono);
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--accent-1);
+  flex-shrink: 0;
+}
+
+.provision-progress-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-hover);
+  overflow: hidden;
+}
+
+.provision-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent-grad);
+  transition: width 0.35s var(--ease);
+  box-shadow: 0 0 12px var(--accent-glow);
+}
+
+.provision-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 10px;
+  border-radius: 13px;
+  border: 1px solid var(--hairline);
+  background: var(--input-bg);
+}
+
+.provision-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 6px 3px;
+}
+
+.provision-step-icon {
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--faint);
+  margin-top: 1px;
+}
+
+.provision-step.running .provision-step-icon {
+  color: var(--accent-1);
+}
+
+.provision-step.done .provision-step-icon {
+  color: var(--success);
+}
+
+.provision-step.error .provision-step-icon {
+  color: var(--danger);
+}
+
+.provision-step.skipped .provision-step-icon {
+  color: var(--muted);
+}
+
+.provision-step-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.provision-step-copy strong {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--muted);
+}
+
+.provision-step.running .provision-step-copy strong,
+.provision-step.done .provision-step-copy strong,
+.provision-step.error .provision-step-copy strong {
+  color: var(--text);
+}
+
+.provision-step-copy em {
+  display: block;
+  margin-top: 1px;
+  font-style: normal;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+  word-break: break-word;
+}
+
+.provision-step.error .provision-step-copy em {
+  color: var(--danger);
+}
+
+.provision-log-wrap {
+  border-radius: 13px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: #070a12;
+}
+
+.provision-log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 11px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 11px;
+  color: #8f99b8;
+}
+
+.provision-log-head span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.provision-log-count {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: #5f6a8c;
+}
+
+.provision-log {
+  height: 190px;
+  overflow: auto;
+  padding: 9px 11px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.55;
+  color: #c3cae2;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+
+.provision-log-line {
+  min-height: 15px;
+}
+
+.provision-log-empty {
+  color: #59617c;
+}
+
+.provision-log ::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  background-clip: content-box;
+}
+
+/* ----------------------------- Success ----------------------------- */
+
+.provision-success-body {
+  gap: 13px;
+}
+
+.provision-success-hero {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+}
+
+.provision-success-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--success);
+  background: var(--success-soft);
+  border: 1px solid color-mix(in srgb, var(--success) 32%, transparent);
+  box-shadow: 0 10px 24px color-mix(in srgb, var(--success) 18%, transparent);
+}
+
+.provision-success-hero h3 {
+  font-size: 18px;
+  font-weight: 670;
+  letter-spacing: -0.02em;
+}
+
+.provision-success-hero p {
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.provision-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.provision-summary-grid > div {
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--hairline);
+  background: var(--input-bg);
+  min-width: 0;
+}
+
+.provision-summary-grid span {
+  display: block;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.provision-summary-grid strong {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 560;
+  color: var(--text);
+  word-break: break-word;
+}
+
+.provision-summary-grid strong.provision-ok {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--success);
+}
+
+.provision-summary-grid strong.provision-warn {
+  color: var(--warning);
+}
+
+.provision-password-card {
+  padding: 13px 14px;
+  border-radius: 13px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+}
+
+.provision-password-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.provision-password-head span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 620;
+  color: var(--text);
+}
+
+.provision-password-head span svg {
+  color: var(--accent-1);
+}
+
+.provision-password-head em {
+  font-style: normal;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.provision-password-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.provision-password-row code {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 12px;
+  border-radius: 9px;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+}
+
+.provision-password-card > p {
+  margin-top: 9px;
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: var(--text-2);
+}
+
+.provision-logs-details summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--muted);
+  padding: 3px 0 8px;
+  user-select: none;
+}
+
+.provision-logs-details summary:hover {
+  color: var(--text);
+}
+
+/* ----------------------------- Error ----------------------------- */
+
+.provision-error-body {
+  gap: 12px;
+}
+
+.provision-error-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 13px 14px;
+  border-radius: 13px;
+  background: var(--danger-soft);
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+}
+
+.provision-error-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+}
+
+.provision-error-card h3 {
+  font-size: 14px;
+  font-weight: 640;
+}
+
+.provision-error-card p {
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-2);
+  word-break: break-word;
+  user-select: text;
+}
+
+@media (max-width: 760px) {
+  .provision-summary-grid {
+    grid-template-columns: 1fr;
+  }
+}

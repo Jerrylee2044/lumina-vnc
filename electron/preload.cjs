@@ -1,0 +1,70 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+function subscribe(channel, callback) {
+  const listener = (_event, payload) => callback(payload);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+}
+
+const api = {
+  app: {
+    info: () => ipcRenderer.invoke('app:info'),
+    openExternal: (url) => ipcRenderer.invoke('app:open-external', url),
+    onQuickTarget: (cb) => subscribe('app:quick-target', cb),
+  },
+  window: {
+    minimize: () => ipcRenderer.invoke('window:minimize'),
+    toggleMaximize: () => ipcRenderer.invoke('window:toggle-maximize'),
+    close: () => ipcRenderer.invoke('window:close'),
+    setFullscreen: (value) => ipcRenderer.invoke('window:set-fullscreen', value),
+    onMaximizedChange: (cb) => subscribe('window:maximized', cb),
+    onFullscreenChange: (cb) => subscribe('window:fullscreen', cb),
+  },
+  connections: {
+    list: () => ipcRenderer.invoke('connections:list'),
+    save: (connection) => ipcRenderer.invoke('connections:save', connection),
+    remove: (id) => ipcRenderer.invoke('connections:remove', id),
+    revealPassword: (id) => ipcRenderer.invoke('connections:reveal-password', id),
+    setPassword: (id, password) => ipcRenderer.invoke('connections:set-password', id, password),
+    touch: (id) => ipcRenderer.invoke('connections:touch', id),
+  },
+  settings: {
+    get: () => ipcRenderer.invoke('settings:get'),
+    save: (patch) => ipcRenderer.invoke('settings:save', patch),
+  },
+  history: {
+    list: () => ipcRenderer.invoke('history:list'),
+    add: (entry) => ipcRenderer.invoke('history:add', entry),
+    clear: () => ipcRenderer.invoke('history:clear'),
+  },
+  data: {
+    exportAll: () => ipcRenderer.invoke('data:export'),
+    importAll: () => ipcRenderer.invoke('data:import'),
+  },
+  vnc: {
+    open: (options) => ipcRenderer.invoke('vnc:open', options),
+    close: (proxyId) => ipcRenderer.invoke('vnc:close', proxyId),
+    onStats: (cb) => subscribe('vnc:stats', cb),
+    onClosed: (cb) => subscribe('vnc:closed', cb),
+    onTls: (cb) => subscribe('vnc:tls', cb),
+    onSshClosed: (cb) => subscribe('ssh:closed', cb),
+  },
+  diagnostics: {
+    probe: (options) => ipcRenderer.invoke('diagnostics:probe', options),
+  },
+  clipboard: {
+    readText: () => ipcRenderer.invoke('clipboard:read-text'),
+    writeText: (text) => ipcRenderer.invoke('clipboard:write-text', text),
+  },
+  files: {
+    savePng: (dataUrl, suggestedName) => ipcRenderer.invoke('files:save-png', { dataUrl, suggestedName }),
+    saveVideo: (bytes, suggestedName) => ipcRenderer.invoke('files:save-video', { bytes, suggestedName }),
+  },
+  provision: {
+    run: (options) => ipcRenderer.invoke('provision:run', options),
+    cancel: (jobId) => ipcRenderer.invoke('provision:cancel', jobId),
+    onEvent: (cb) => subscribe('provision:event', cb),
+  },
+};
+
+contextBridge.exposeInMainWorld('lumina', api);

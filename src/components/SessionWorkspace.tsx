@@ -1,0 +1,1801 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import RFB from '@novnc/novnc';
+import {
+  Activity,
+  Camera,
+  Check,
+  ChevronDown,
+  ClipboardPaste,
+  Copy,
+  Eye,
+  EyeOff,
+  Gauge,
+  Info,
+  Keyboard,
+  Loader2,
+  Lock,
+  Maximize2,
+  Minimize2,
+  Monitor,
+  MonitorUp,
+  MousePointer2,
+  PanelRight,
+  Power,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Server,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
+  Square,
+  TriangleAlert,
+  Video,
+  Wifi,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import type { Connection, ProxyStats, Session, Settings, ViewMode } from '../types';
+import {
+  endpointLabel,
+  errorMessage,
+  formatBytes,
+  formatClock,
+  formatRate,
+  hostPort,
+  qualityPresetLabel,
+  scaleModeLabel,
+} from '../lib/format';
+import { SPECIAL_KEY_ACTIONS, VNC_KEYS, sendChord } from '../lib/vncKeys';
+
+interface AuthRequest {
+  types: string[];
+  error?: string;
+  seq: number;
+}
+
+interface SessionWorkspaceProps {
+  session: Session;
+  active: boolean;
+  fullscreen: boolean;
+  settings: Settings;
+  onUpdate: (patch: Partial<Session>) => void;
+  onRequestClose: () => void;
+  onToggleFullscreen: () => void;
+  onHistoryUpdated: () => void;
+  onConnectionUpdated: (conn: Connection) => void;
+  onNotify: (message: string, kind?: 'info' | 'success' | 'error', duration?: number) => void;
+  onSaveAsConnection?: (session: Session) => void;
+  reconnectSignal?: number;
+}
+
+interface TlsInfo {
+  protocol: string;
+  cipher: string;
+  subject: string;
+}
+
+const QUALITY_PRESETS = [
+  { label: '流畅', desc: '低带宽优先', q: 2, c: 8 },
+  { label: '均衡', desc: '推荐设置', q: 6, c: 2 },
+  { label: '高清', desc: '画质优先', q: 9, c: 1 },
+];
+
+function timestampSlug(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+}
+
+function readEffectiveZoom(client: any): number | null {
+  const scale = client?._display?._scale;
+  if (typeof scale !== 'number' || !Number.isFinite(scale) || scale <= 0) return null;
+  return Math.round(scale * 100);
+}
+
+function formatRfbVersion(rfb: { _rfbVersion?: number } | null): string {
+  const v = rfb?._rfbVersion;
+  if (!v || !Number.isFinite(v)) return '';
+  const minor = Math.round((v - 3) * 10);
+  return `3.${minor}`;
+}
+
+function applyScaleTo(client: any, mode: ViewMode, zoom: number): 'unsupported' | null {
+  if (!client || !client._display) return null;
+  try {
+    if (mode === 'remote') {
+      if (!client._supportsSetDesktopSize) return 'unsupported';
+      client.scaleViewport = false;
+      client.clipViewport = false;
+      client.resizeSession = true;
+      return null;
+    }
+    if (mode === 'fit') {
+      client.resizeSession = false;
+      client.clipViewport = false;
+      client.scaleViewport = true;
+      return null;
+    }
+    client.resizeSession = false;
+    client.scaleViewport = false;
+    client.clipViewport = false;
+    const factor = mode === 'custom' ? Math.min(4, Math.max(0.25, zoom / 100)) : 1;
+    client._display._rescale(factor);
+  } catch {
+    // Ignore scaling errors from noVNC internals; a later resize will retry.
+  }
+  return null;
+}
+
+function useLatest<T>(value: T) {
+  const ref = useRef(value);
+  ref.current = value;
+  return ref;
+}
+
+export function SessionWorkspace({
+  session,
+  active,
+  fullscreen,
+  settings,
+  onUpdate,
+  onRequestClose,
+  onToggleFullscreen,
+  onHistoryUpdated,
+  onConnectionUpdated,
+  onNotify,
+  onSaveAsConnection,
+  reconnectSignal = 0,
+}: SessionWorkspaceProps) {
+  const latestRef = useLatest({
+    session,
+    settings,
+    onUpdate,
+    onRequestClose,
+    onToggleFullscreen,
+    onHistoryUpdated,
+    onConnectionUpdated,
+    onNotify,
+    active,
+    fullscreen,
+  });
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const fullscreenRef = useRef(fullscreen);
+  fullscreenRef.current = fullscreen;
+
+  const targetRef = useRef<HTMLDivElement>(null);
+  const rfbRef = useRef<any>(null);
+  const proxyIdRef = useRef<string | null>(null);
+  const attemptRef = useRef(0);
+  const manualRef = useRef(false);
+  const mountedRef = useRef(true);
+  const authFailedRef = useRef(false);
+  const securityHandledRef = useRef(false);
+  const fatalRef = useRef(false);
+  const proxyClosedRef = useRef<{ reason: string; message: string } | null>(null);
+  const pendingCredsRef = useRef<{ username?: string; password?: string; target?: string } | null>(null);
+  const pendingSaveRef = useRef<{ connectionId: string; password: string; username: string } | null>(null);
+  const lastAuthTypesRef = useRef<string[]>([]);
+  const reconnectCountRef = useRef(0);
+  const reconnectTimerRef = useRef<number | null>(null);
+  const startedAtRef = useRef<number | null>(null);
+  const connectedOnceRef = useRef(false);
+  const historyRecordedRef = useRef(false);
+  const freshRef = useRef(false);
+  const discardRecordingRef = useRef(false);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recordChunksRef = useRef<Blob[]>([]);
+  const recordTimerRef = useRef<number | null>(null);
+  const recordDrawTimerRef = useRef<number | null>(null);
+  const recordCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const recordStartedRef = useRef(0);
+
+  const [connectNonce, setConnectNonce] = useState(0);
+  const [authReq, setAuthReq] = useState<AuthRequest | null>(null);
+  const [stats, setStats] = useState<ProxyStats | null>(null);
+  const [rxHistory, setRxHistory] = useState<number[]>([]);
+  const [tlsInfo, setTlsInfo] = useState<TlsInfo | null>(null);
+  const [panelOpen, setPanelOpen] = useState(() => typeof window === 'undefined' || window.innerWidth > 1180);
+  const [qualityOpen, setQualityOpen] = useState(false);
+  const qualityRef = useRef<HTMLDivElement>(null);
+  const [effectiveZoom, setEffectiveZoom] = useState<number | null>(null);
+  const [nowTick, setNowTick] = useState(Date.now());
+  const [recording, setRecording] = useState(false);
+  const [recordMs, setRecordMs] = useState(0);
+  const [clipboardHistory, setClipboardHistory] = useState<string[]>([]);
+  const [fsUiVisible, setFsUiVisible] = useState(true);
+  const fsTimerRef = useRef<number | null>(null);
+  const authSeqRef = useRef(0);
+
+  /* ----------------------------- history ----------------------------- */
+
+  const recordHistory = useCallback((status: 'connected' | 'error' | 'disconnected', error = '') => {
+    if (historyRecordedRef.current) return;
+    historyRecordedRef.current = true;
+    const s = sessionRef.current;
+    const startedAt = startedAtRef.current || Date.now();
+    const endedAt = Date.now();
+    window.lumina.history
+      .add({
+        connectionId: s.connectionId,
+        name: s.name,
+        host: s.isDemo ? 'demo.lumina' : s.host,
+        port: s.port,
+        startedAt,
+        endedAt,
+        durationMs: Math.max(0, endedAt - startedAt),
+        status,
+        error,
+      })
+      .then(() => latestRef.current.onHistoryUpdated())
+      .catch(() => {});
+  }, [latestRef]);
+
+  const notifyBackground = useCallback((title: string, body: string) => {
+    if (!settingsRef.current.notifications) return;
+    if (typeof document !== 'undefined' && document.hasFocus()) return;
+    try {
+      if (typeof Notification !== 'undefined') {
+        new Notification(title, { body, silent: false });
+      }
+    } catch {
+      // Notifications are best-effort.
+    }
+  }, []);
+
+  const scheduleReconnect = useCallback(
+    (reasonText: string) => {
+      const s = settingsRef.current;
+      const max = s.autoReconnectAttempts;
+      if (!s.autoReconnect || reconnectCountRef.current >= max) {
+        const wasConnected = connectedOnceRef.current;
+        const message = reasonText || '连接已断开';
+        latestRef.current.onUpdate({ status: 'error', error: message });
+        recordHistory(wasConnected ? 'disconnected' : 'error', wasConnected ? '' : message);
+        notifyBackground(`会话已断开：${sessionRef.current.name}`, message);
+        return;
+      }
+      reconnectCountRef.current += 1;
+      const n = reconnectCountRef.current;
+      const delay = Math.min(8000, 800 * 2 ** (n - 1));
+      const seconds = delay >= 1000 ? Math.round(delay / 1000) : (delay / 1000).toFixed(1);
+      const message = `${reasonText || '连接已断开'} · 将在 ${seconds} 秒后进行第 ${n}/${max} 次重连`;
+      latestRef.current.onUpdate({ status: 'reconnecting', error: message });
+      if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = window.setTimeout(() => {
+        reconnectTimerRef.current = null;
+        if (!mountedRef.current) return;
+        setConnectNonce((v) => v + 1);
+      }, delay);
+    },
+    [latestRef, notifyBackground, recordHistory]
+  );
+
+  /* ----------------------------- proxy events ----------------------------- */
+
+  useEffect(() => {
+    const offStats = window.lumina.vnc.onStats((incoming) => {
+      if (incoming.proxyId !== proxyIdRef.current) return;
+      setStats(incoming);
+      setRxHistory((prev) => [...prev.slice(-47), incoming.rxRate]);
+    });
+    const offTls = window.lumina.vnc.onTls((info) => {
+      if (info.proxyId !== proxyIdRef.current) return;
+      setTlsInfo({ protocol: info.protocol, cipher: info.cipher, subject: info.subject });
+    });
+    const offClosed = window.lumina.vnc.onClosed((event) => {
+      if (event.proxyId !== proxyIdRef.current) return;
+      proxyClosedRef.current = event;
+      if (manualRef.current || !mountedRef.current) return;
+      if (authFailedRef.current || securityHandledRef.current) return;
+      if (event.reason === 'security-error') {
+        securityHandledRef.current = true;
+        fatalRef.current = true;
+        const message = event.message || '安全连接失败';
+        latestRef.current.onUpdate({ status: 'error', error: message });
+        recordHistory(connectedOnceRef.current ? 'disconnected' : 'error', connectedOnceRef.current ? '' : message);
+      } else if (event.reason === 'auth-failed') {
+        authFailedRef.current = true;
+        securityHandledRef.current = true;
+        authSeqRef.current += 1;
+        const s = sessionRef.current;
+        const types = lastAuthTypesRef.current.length
+          ? lastAuthTypesRef.current
+          : s.securityMode === 'x509plain' || s.username
+            ? ['username', 'password']
+            : ['password'];
+        setAuthReq({ types, error: event.message || '身份验证失败', seq: authSeqRef.current });
+        latestRef.current.onUpdate({ status: 'auth-failed', error: event.message || '身份验证失败' });
+        pendingCredsRef.current = null;
+      }
+    });
+    return () => {
+      offStats();
+      offTls();
+      offClosed();
+    };
+  }, [latestRef, recordHistory]);
+
+  /* ----------------------------- connect lifecycle ----------------------------- */
+
+  useEffect(() => {
+    const attempt = ++attemptRef.current;
+    let cancelled = false;
+    manualRef.current = false;
+    securityHandledRef.current = false;
+    authFailedRef.current = false;
+    fatalRef.current = false;
+    proxyClosedRef.current = null;
+
+    const isFresh = freshRef.current;
+    freshRef.current = false;
+    if (isFresh) {
+      startedAtRef.current = null;
+      connectedOnceRef.current = false;
+      historyRecordedRef.current = false;
+      pendingSaveRef.current = null;
+    }
+
+    const retrying = reconnectCountRef.current > 0;
+    const s = sessionRef.current;
+    latestRef.current.onUpdate({
+      status: retrying ? 'reconnecting' : 'connecting',
+      error: retrying
+        ? `正在重新连接（${reconnectCountRef.current}/${settingsRef.current.autoReconnectAttempts}）…`
+        : '',
+      ...(isFresh ? { width: 0, height: 0, rfbVersion: '', desktopName: '' } : {}),
+    });
+    setAuthReq(null);
+    setTlsInfo(null);
+    setStats(null);
+    setRxHistory([]);
+    setEffectiveZoom(null);
+
+    let rfb: any = null;
+    let proxyId: string | null = null;
+
+    const handleConnected = () => {
+      if (cancelled || attempt !== attemptRef.current) return;
+      connectedOnceRef.current = true;
+      reconnectCountRef.current = 0;
+      if (!startedAtRef.current) startedAtRef.current = Date.now();
+      historyRecordedRef.current = false;
+      pendingCredsRef.current = null;
+      lastAuthTypesRef.current = [];
+      authFailedRef.current = false;
+      securityHandledRef.current = false;
+      const width = Number(rfb?._fbWidth) || 0;
+      const height = Number(rfb?._fbHeight) || 0;
+      const desktopName = rfb?._fbName || sessionRef.current.name;
+      const rfbVersion = formatRfbVersion(rfb);
+      latestRef.current.onUpdate({
+        status: 'connected',
+        error: '',
+        width,
+        height,
+        desktopName,
+        rfbVersion,
+        startedAt: startedAtRef.current,
+      });
+      try {
+        rfb.viewOnly = sessionRef.current.viewOnly;
+        rfb.qualityLevel = sessionRef.current.qualityLevel;
+        rfb.compressionLevel = sessionRef.current.compressionLevel;
+        const result = applyScaleTo(rfb, sessionRef.current.scaleMode, sessionRef.current.zoom);
+        if (result === 'unsupported' && sessionRef.current.scaleMode === 'remote') {
+          latestRef.current.onUpdate({ scaleMode: 'fit' });
+          applyScaleTo(rfb, 'fit', 100);
+          latestRef.current.onNotify('远程主机不支持自适应分辨率，已切换为“适应窗口”', 'info');
+        }
+      } catch {}
+      const pendingSave = pendingSaveRef.current;
+      pendingSaveRef.current = null;
+      if (pendingSave && pendingSave.password) {
+        (async () => {
+          try {
+            let updated = await window.lumina.connections.setPassword(pendingSave.connectionId, pendingSave.password);
+            if (!updated) return;
+            if ((pendingSave.username || '') !== (updated.username || '')) {
+              updated = await window.lumina.connections.save({
+                ...(updated as any),
+                username: pendingSave.username || '',
+              });
+            }
+            latestRef.current.onUpdate({
+              hasPassword: true,
+              ...(pendingSave.username ? { username: pendingSave.username } : {}),
+            });
+            latestRef.current.onConnectionUpdated(updated);
+          } catch (err) {
+            latestRef.current.onNotify(`保存凭据失败：${errorMessage(err)}`, 'error');
+          }
+        })();
+      }
+      const cur = sessionRef.current;
+      if (cur.connectionId) {
+        window.lumina.connections
+          .touch(cur.connectionId)
+          .then((updated) => {
+            if (updated) latestRef.current.onConnectionUpdated(updated);
+          })
+          .catch(() => {});
+      }
+      window.setTimeout(() => {
+        if (cancelled || attempt !== attemptRef.current) return;
+        if (!latestRef.current.active) return;
+        if (authFailedRef.current) return;
+        const activeEl = document.activeElement as HTMLElement | null;
+        if (activeEl && activeEl.closest('.modal-backdrop')) return;
+        try {
+          rfbRef.current?.focus?.({ preventScroll: true });
+        } catch {}
+      }, 120);
+      window.setTimeout(() => {
+        if (cancelled || attempt !== attemptRef.current) return;
+        const zoom = readEffectiveZoom(rfbRef.current);
+        if (zoom !== null) setEffectiveZoom(zoom);
+      }, 80);
+    };
+
+    const handleDisconnected = (event: any) => {
+      const evaluate = () => {
+        if (cancelled || manualRef.current || attempt !== attemptRef.current) return;
+        if (!mountedRef.current) return;
+        if (authFailedRef.current || securityHandledRef.current || fatalRef.current) return;
+        const closed = proxyClosedRef.current;
+        let message = '';
+        if (closed && closed.message && closed.reason !== 'ws-closed' && closed.reason !== 'local-close') {
+          message = closed.message;
+        }
+        if (!message) {
+          const clean = Boolean(event?.detail?.clean);
+          if (connectedOnceRef.current) message = clean ? '远程主机关闭了连接' : '与远程主机的连接已断开';
+          else message = '无法完成 VNC 握手，或连接被远程主机拒绝';
+        }
+        scheduleReconnect(message);
+      };
+      // Give a fatal proxy error (TLS verification, auth rejected, ...) a brief
+      // moment to arrive over IPC before scheduling an automatic reconnect.
+      if (proxyClosedRef.current) evaluate();
+      else window.setTimeout(evaluate, 160);
+    };
+
+    const handleCredentialsRequired = (event: any) => {
+      if (cancelled || attempt !== attemptRef.current) return;
+      const types: string[] = Array.isArray(event?.detail?.types) && event.detail.types.length ? event.detail.types : ['password'];
+      lastAuthTypesRef.current = types;
+      authSeqRef.current += 1;
+      setAuthReq({ types, error: '', seq: authSeqRef.current });
+      latestRef.current.onUpdate({ status: 'auth', error: '' });
+    };
+
+    const handleSecurityFailure = (event: any) => {
+      if (cancelled || attempt !== attemptRef.current) return;
+      const status = event?.detail?.status;
+      const reason = String(event?.detail?.reason || '').trim();
+      securityHandledRef.current = true;
+      if (status === 1) {
+        authFailedRef.current = true;
+        pendingCredsRef.current = null;
+        pendingSaveRef.current = null;
+        authSeqRef.current += 1;
+        const s = sessionRef.current;
+        const types = lastAuthTypesRef.current.length
+          ? lastAuthTypesRef.current
+          : s.securityMode === 'x509plain' || s.username
+            ? ['username', 'password']
+            : ['password'];
+        const message = reason ? `身份验证失败：${reason}` : '身份验证失败：用户名或密码错误';
+        setAuthReq({ types, error: message, seq: authSeqRef.current });
+        latestRef.current.onUpdate({ status: 'auth-failed', error: message });
+      } else {
+        fatalRef.current = true;
+        const message = `安全协商失败：${reason || '服务器与客户端没有共同支持的安全类型'}`;
+        latestRef.current.onUpdate({ status: 'error', error: message });
+        recordHistory(connectedOnceRef.current ? 'disconnected' : 'error', connectedOnceRef.current ? '' : message);
+      }
+    };
+
+    const handleDesktopName = (event: any) => {
+      if (cancelled || attempt !== attemptRef.current) return;
+      const name = event?.detail?.name;
+      if (name) latestRef.current.onUpdate({ desktopName: name });
+    };
+
+    const handleClipboard = (event: any) => {
+      if (cancelled || attempt !== attemptRef.current) return;
+      const text = String(event?.detail?.text ?? '');
+      if (!text) return;
+      setClipboardHistory((prev) => [text, ...prev.filter((t) => t !== text)].slice(0, 12));
+      if (settingsRef.current.clipboardSync) {
+        window.lumina.clipboard.writeText(text).catch(() => {});
+        latestRef.current.onNotify('已同步远程剪贴板到本机', 'info');
+      }
+    };
+
+    const handleBell = () => {
+      if (cancelled || attempt !== attemptRef.current) return;
+      if (!settingsRef.current.bellSound) return;
+      try {
+        const Ctor = window.AudioContext || (window as any).webkitAudioContext;
+        if (Ctor) {
+          const ctx = new Ctor();
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.value = 880;
+          gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.08, ctx.currentTime + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.35);
+          osc.connect(gain).connect(ctx.destination);
+          osc.start();
+          osc.stop(ctx.currentTime + 0.36);
+          osc.onended = () => ctx.close().catch(() => {});
+        }
+      } catch {}
+      latestRef.current.onNotify('远程主机响铃', 'info');
+    };
+
+    const start = async () => {
+      try {
+        const opened = await window.lumina.vnc.open({
+          demo: s.isDemo,
+          host: s.host,
+          port: s.port,
+          ssh: s.ssh,
+          connectionId: s.connectionId || undefined,
+          security: { mode: s.securityMode, caCertPath: s.caCertPath },
+          label: s.name,
+        });
+        if (cancelled || attempt !== attemptRef.current) {
+          window.lumina.vnc.close(opened.proxyId).catch(() => {});
+          return;
+        }
+        proxyId = opened.proxyId;
+        proxyIdRef.current = opened.proxyId;
+
+        let credentials: Record<string, string> | undefined = pendingCredsRef.current
+          ? { ...pendingCredsRef.current }
+          : undefined;
+        if (!credentials && s.connectionId && s.hasPassword) {
+          try {
+            const stored = await window.lumina.connections.revealPassword(s.connectionId);
+            if (cancelled || attempt !== attemptRef.current) return;
+            if (stored.password) {
+              credentials = { password: stored.password };
+              if (s.username) credentials.username = s.username;
+            }
+          } catch {}
+        }
+        if (cancelled || attempt !== attemptRef.current) return;
+
+        const target = targetRef.current;
+        if (!target) return;
+        target.innerHTML = '';
+        const client = new RFB(target, opened.wsUrl, {
+          credentials,
+          shared: s.shared,
+        });
+        rfb = client;
+        rfbRef.current = client;
+        client.background = '#080a12';
+        client.focusOnClick = true;
+        client.viewOnly = sessionRef.current.viewOnly;
+        client.qualityLevel = sessionRef.current.qualityLevel;
+        client.compressionLevel = sessionRef.current.compressionLevel;
+        applyScaleTo(client, sessionRef.current.scaleMode, sessionRef.current.zoom);
+
+        client.addEventListener('connect', handleConnected);
+        client.addEventListener('disconnect', handleDisconnected);
+        client.addEventListener('credentialsrequired', handleCredentialsRequired);
+        client.addEventListener('securityfailure', handleSecurityFailure);
+        client.addEventListener('desktopname', handleDesktopName);
+        client.addEventListener('clipboard', handleClipboard);
+        client.addEventListener('bell', handleBell);
+      } catch (err) {
+        if (cancelled || attempt !== attemptRef.current) return;
+        scheduleReconnect(errorMessage(err));
+      }
+    };
+
+    start();
+
+    return () => {
+      cancelled = true;
+      manualRef.current = true;
+      if (rfb) {
+        try {
+          rfb.removeEventListener('connect', handleConnected);
+          rfb.removeEventListener('disconnect', handleDisconnected);
+          rfb.removeEventListener('credentialsrequired', handleCredentialsRequired);
+          rfb.removeEventListener('securityfailure', handleSecurityFailure);
+          rfb.removeEventListener('desktopname', handleDesktopName);
+          rfb.removeEventListener('clipboard', handleClipboard);
+          rfb.removeEventListener('bell', handleBell);
+        } catch {}
+        if (rfb._rfbConnectionState !== 'disconnected') {
+          try {
+            rfb.disconnect();
+          } catch {}
+        }
+        try {
+          rfb._screen?.remove();
+        } catch {}
+        if (rfbRef.current === rfb) rfbRef.current = null;
+      }
+      if (targetRef.current) targetRef.current.innerHTML = '';
+      if (proxyId) {
+        window.lumina.vnc.close(proxyId).catch(() => {});
+        if (proxyIdRef.current === proxyId) proxyIdRef.current = null;
+      }
+    };
+  }, [connectNonce, latestRef, recordHistory, scheduleReconnect]);
+
+  /* ----------------------------- unmount cleanup ----------------------------- */
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      manualRef.current = true;
+      if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
+      if (recordTimerRef.current) window.clearInterval(recordTimerRef.current);
+      if (recordDrawTimerRef.current) window.clearInterval(recordDrawTimerRef.current);
+      if (fsTimerRef.current) window.clearTimeout(fsTimerRef.current);
+      if (connectedOnceRef.current && !historyRecordedRef.current) {
+        recordHistory('disconnected', '');
+      }
+      discardRecordingRef.current = true;
+      try {
+        recorderRef.current?.stop();
+      } catch {}
+    };
+  }, [recordHistory]);
+
+  /* ----------------------------- live property effects ----------------------------- */
+
+  useEffect(() => {
+    const client = rfbRef.current;
+    if (!client) return;
+    try {
+      client.viewOnly = session.viewOnly;
+    } catch {}
+  }, [session.viewOnly]);
+
+  useEffect(() => {
+    const client = rfbRef.current;
+    if (!client) return;
+    try {
+      client.qualityLevel = session.qualityLevel;
+      client.compressionLevel = session.compressionLevel;
+    } catch {}
+  }, [session.qualityLevel, session.compressionLevel]);
+
+  useEffect(() => {
+    const client = rfbRef.current;
+    if (!client) return;
+    const result = applyScaleTo(client, session.scaleMode, session.zoom);
+    if (result === 'unsupported' && session.scaleMode === 'remote') {
+      onUpdate({ scaleMode: 'fit' });
+      applyScaleTo(client, 'fit', 100);
+      onNotify('远程主机不支持自适应分辨率，已切换为“适应窗口”', 'info');
+    }
+    const timer = window.setTimeout(() => {
+      const zoom = readEffectiveZoom(rfbRef.current);
+      if (zoom !== null) setEffectiveZoom(zoom);
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [session.scaleMode, session.zoom, onUpdate, onNotify]);
+
+  useEffect(() => {
+    if (session.status !== 'connected') return;
+    const id = window.setInterval(() => {
+      const z = readEffectiveZoom(rfbRef.current);
+      if (z !== null) setEffectiveZoom((prev) => (prev === z ? prev : z));
+    }, 600);
+    return () => window.clearInterval(id);
+  }, [session.status]);
+
+  useEffect(() => {
+    if (session.status !== 'connected') return;
+    const id = window.setInterval(() => setNowTick(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [session.status]);
+
+  useEffect(() => {
+    if (!qualityOpen) return;
+    const onDown = (event: MouseEvent) => {
+      if (qualityRef.current && !qualityRef.current.contains(event.target as Node)) setQualityOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [qualityOpen]);
+
+  /* ----------------------------- activation & fullscreen ----------------------------- */
+
+  const showFsUi = useCallback(() => {
+    setFsUiVisible(true);
+    if (fsTimerRef.current) window.clearTimeout(fsTimerRef.current);
+    if (fullscreenRef.current) {
+      fsTimerRef.current = window.setTimeout(() => setFsUiVisible(false), 2800);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!fullscreen) {
+      setFsUiVisible(true);
+      if (fsTimerRef.current) window.clearTimeout(fsTimerRef.current);
+      return;
+    }
+    showFsUi();
+    return () => {
+      if (fsTimerRef.current) window.clearTimeout(fsTimerRef.current);
+    };
+  }, [fullscreen, showFsUi]);
+
+  useEffect(() => {
+    if (!active) return;
+    const timer = window.setTimeout(() => {
+      window.dispatchEvent(new Event('resize'));
+      const c = rfbRef.current;
+      if (c) {
+        applyScaleTo(c, sessionRef.current.scaleMode, sessionRef.current.zoom);
+        const activeEl = document.activeElement as HTMLElement | null;
+        const isRemoteFocused = activeEl && (activeEl === c._canvas || activeEl.closest?.('.vnc-stage'));
+        if (!isRemoteFocused && sessionRef.current.status === 'connected' && !authReq) {
+          try {
+            c.focus?.({ preventScroll: true });
+          } catch {}
+        }
+      }
+    }, 80);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active]);
+
+  /* ----------------------------- actions ----------------------------- */
+
+  const setScaleMode = useCallback(
+    (mode: ViewMode) => {
+      latestRef.current.onUpdate({
+        scaleMode: mode,
+        ...(mode === 'actual' ? { zoom: 100 } : {}),
+      });
+    },
+    [latestRef]
+  );
+
+  const zoomBy = useCallback(
+    (delta: number) => {
+      const s = sessionRef.current;
+      const c = rfbRef.current;
+      let base: number;
+      if (s.scaleMode === 'fit') base = readEffectiveZoom(c) ?? 100;
+      else if (s.scaleMode === 'custom') base = s.zoom;
+      else base = 100;
+      const next = Math.min(400, Math.max(25, Math.round((base + delta) / 5) * 5));
+      latestRef.current.onUpdate({ scaleMode: 'custom', zoom: next });
+    },
+    [latestRef]
+  );
+
+  const sendClipboard = useCallback(async () => {
+    const client = rfbRef.current;
+    if (!client || sessionRef.current.status !== 'connected') return;
+    try {
+      const text = await window.lumina.clipboard.readText();
+      if (!text) {
+        latestRef.current.onNotify('本机剪贴板为空', 'info');
+        return;
+      }
+      client.clipboardPasteFrom(text);
+      setClipboardHistory((prev) => [text, ...prev.filter((t) => t !== text)].slice(0, 12));
+      latestRef.current.onNotify('已把本机剪贴板发送到远程，请在远程按 Ctrl+V 粘贴', 'success', 4200);
+    } catch (err) {
+      latestRef.current.onNotify(`发送剪贴板失败：${errorMessage(err)}`, 'error');
+    }
+  }, [latestRef]);
+
+  const takeScreenshot = useCallback(async () => {
+    const client = rfbRef.current;
+    if (!client) return;
+    try {
+      const backbuffer = client._display?._backbuffer;
+      const canvas: HTMLCanvasElement | null = backbuffer || client._canvas;
+      if (!canvas || !canvas.width || !canvas.height) {
+        latestRef.current.onNotify('当前没有可截取的画面', 'error');
+        return;
+      }
+      const dataUrl = canvas.toDataURL('image/png');
+      const safeName = sessionRef.current.name.replace(/[\\/:*?"<>|\s]+/g, '-').replace(/^-+|-+$/g, '') || 'session';
+      const res = await window.lumina.files.savePng(dataUrl, `${safeName}-${timestampSlug()}.png`);
+      if (res.saved) latestRef.current.onNotify(`截图已保存：${res.path}`, 'success', 4500);
+    } catch (err) {
+      latestRef.current.onNotify(`保存截图失败：${errorMessage(err)}`, 'error');
+    }
+  }, [latestRef]);
+
+  const stopRecording = useCallback(
+    (discard = false) => {
+      if (discard) discardRecordingRef.current = true;
+      const recorder = recorderRef.current;
+      if (recordTimerRef.current) {
+        window.clearInterval(recordTimerRef.current);
+        recordTimerRef.current = null;
+      }
+      if (recordDrawTimerRef.current) {
+        window.clearInterval(recordDrawTimerRef.current);
+        recordDrawTimerRef.current = null;
+      }
+      setRecording(false);
+      if (recorder && recorder.state !== 'inactive') {
+        try {
+          recorder.stop();
+        } catch {}
+      }
+    },
+    []
+  );
+
+  const startRecording = useCallback(() => {
+    const client = rfbRef.current;
+    const source: HTMLCanvasElement | null = client?._canvas || null;
+    if (!source || !source.width || !source.height || typeof HTMLCanvasElement.prototype.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
+      latestRef.current.onNotify('当前环境不支持画面录制', 'error');
+      return;
+    }
+    try {
+      // Capture from a compositing canvas that is repainted continuously. VNC
+      // frames are often static between updates, and captureStream() only emits
+      // frames when the source canvas is actually painted.
+      const recordCanvas = document.createElement('canvas');
+      recordCanvas.width = source.width;
+      recordCanvas.height = source.height;
+      const ctx = recordCanvas.getContext('2d');
+      if (!ctx) throw new Error('无法创建录制画布');
+      const pump = () => {
+        try {
+          if (source.width && source.height) {
+            if (recordCanvas.width !== source.width) recordCanvas.width = source.width;
+            if (recordCanvas.height !== source.height) recordCanvas.height = source.height;
+            ctx.drawImage(source, 0, 0);
+          }
+        } catch {}
+      };
+      pump();
+      const drawTimer = window.setInterval(pump, 50);
+      recordDrawTimerRef.current = drawTimer;
+      recordCanvasRef.current = recordCanvas;
+
+      const stream = recordCanvas.captureStream(25);
+      const candidates = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+      const mimeType = candidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+      const recorder = new MediaRecorder(stream, mimeType ? { mimeType, videoBitsPerSecond: 6_000_000 } : undefined);
+      recordChunksRef.current = [];
+      discardRecordingRef.current = false;
+      recordStartedRef.current = Date.now();
+      recorder.ondataavailable = (event) => {
+        if (event.data && event.data.size > 0) recordChunksRef.current.push(event.data);
+      };
+      recorder.onstop = async () => {
+        if (recordTimerRef.current) {
+          window.clearInterval(recordTimerRef.current);
+          recordTimerRef.current = null;
+        }
+        if (recordDrawTimerRef.current) {
+          window.clearInterval(recordDrawTimerRef.current);
+          recordDrawTimerRef.current = null;
+        }
+        recordCanvasRef.current = null;
+        try {
+          stream.getTracks().forEach((track) => track.stop());
+        } catch {}
+        recorderRef.current = null;
+        if (discardRecordingRef.current) {
+          recordChunksRef.current = [];
+          return;
+        }
+        const chunks = recordChunksRef.current;
+        recordChunksRef.current = [];
+        if (!chunks.length) {
+          latestRef.current.onNotify('录制未捕获到画面，请稍后重试', 'error');
+          return;
+        }
+        const blob = new Blob(chunks, { type: mimeType || 'video/webm' });
+        try {
+          const buffer = new Uint8Array(await blob.arrayBuffer());
+          const safeName = sessionRef.current.name.replace(/[\\/:*?"<>|\s]+/g, '-').replace(/^-+|-+$/g, '') || 'session';
+          const res = await window.lumina.files.saveVideo(buffer, `${safeName}-${timestampSlug()}.webm`);
+          if (res.saved) latestRef.current.onNotify(`录像已保存：${res.path}`, 'success', 5000);
+        } catch (err) {
+          latestRef.current.onNotify(`保存录像失败：${errorMessage(err)}`, 'error');
+        }
+      };
+      recorder.start(1000);
+      recorderRef.current = recorder;
+      setRecording(true);
+      setRecordMs(0);
+      recordTimerRef.current = window.setInterval(() => {
+        setRecordMs(Date.now() - recordStartedRef.current);
+      }, 500);
+      latestRef.current.onNotify('开始录制会话画面（WebM）', 'info', 2400);
+    } catch (err) {
+      if (recordDrawTimerRef.current) {
+        window.clearInterval(recordDrawTimerRef.current);
+        recordDrawTimerRef.current = null;
+      }
+      recordCanvasRef.current = null;
+      latestRef.current.onNotify(`无法开始录制：${errorMessage(err)}`, 'error');
+    }
+  }, [latestRef]);
+
+  const toggleRecording = useCallback(() => {
+    if (recording) stopRecording(false);
+    else startRecording();
+  }, [recording, startRecording, stopRecording]);
+
+  const sendCtrlAltDel = useCallback(() => {
+    const client = rfbRef.current;
+    if (!client || sessionRef.current.status !== 'connected') return;
+    if (sessionRef.current.viewOnly) {
+      latestRef.current.onNotify('仅查看模式下无法发送按键', 'info');
+      return;
+    }
+    try {
+      client.sendCtrlAltDel();
+    } catch {}
+  }, [latestRef]);
+
+  const sendSpecialChord = useCallback((chord: typeof VNC_KEYS.tab[]) => {
+    const client = rfbRef.current;
+    if (!client || sessionRef.current.status !== 'connected') return;
+    if (sessionRef.current.viewOnly) {
+      latestRef.current.onNotify('仅查看模式下无法发送按键', 'info');
+      return;
+    }
+    try {
+      sendChord((keysym, code, down) => client.sendKey(keysym, code, down), chord);
+    } catch {}
+  }, [latestRef]);
+
+  const manualReconnect = useCallback(() => {
+    if (reconnectTimerRef.current) {
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    setAuthReq(null);
+    pendingCredsRef.current = null;
+    pendingSaveRef.current = null;
+    lastAuthTypesRef.current = [];
+    reconnectCountRef.current = 0;
+    authFailedRef.current = false;
+    securityHandledRef.current = false;
+    fatalRef.current = false;
+    proxyClosedRef.current = null;
+    freshRef.current = true;
+    latestRef.current.onUpdate({ status: 'connecting', error: '' });
+    setConnectNonce((v) => v + 1);
+  }, [latestRef]);
+
+  const lastReconnectSignalRef = useRef(reconnectSignal);
+  useEffect(() => {
+    if (reconnectSignal && reconnectSignal !== lastReconnectSignalRef.current) {
+      lastReconnectSignalRef.current = reconnectSignal;
+      manualReconnect();
+    }
+  }, [reconnectSignal, manualReconnect]);
+
+  const cancelAuth = useCallback(() => {
+    setAuthReq(null);
+    pendingSaveRef.current = null;
+    const s = sessionRef.current;
+    if (rfbRef.current) {
+      manualRef.current = true;
+      if (rfbRef.current._rfbConnectionState !== 'disconnected') {
+        try {
+          rfbRef.current.disconnect();
+        } catch {}
+      }
+      try {
+        rfbRef.current._screen?.remove();
+      } catch {}
+      rfbRef.current = null;
+    }
+    if (proxyIdRef.current) {
+      window.lumina.vnc.close(proxyIdRef.current).catch(() => {});
+      proxyIdRef.current = null;
+    }
+    latestRef.current.onUpdate({
+      status: s.status === 'auth-failed' ? 'error' : 'disconnected',
+      error: s.status === 'auth-failed' ? '身份验证失败，请重新连接后重试' : '已取消身份验证',
+    });
+  }, [latestRef]);
+
+  const handleAuthSubmit = useCallback(
+    async (creds: { username: string; password: string; target?: string; save: boolean }) => {
+      const s = sessionRef.current;
+      const packed: Record<string, string> = { username: creds.username || '', password: creds.password };
+      if (creds.target) packed.target = creds.target;
+
+      // Only persist credentials after authentication succeeds (see handleConnected).
+      pendingSaveRef.current =
+        creds.save && s.connectionId
+          ? { connectionId: s.connectionId, password: creds.password, username: creds.username || '' }
+          : null;
+      if (creds.username && creds.username !== s.username) {
+        latestRef.current.onUpdate({ username: creds.username });
+      }
+
+      const client = rfbRef.current;
+      if (client && sessionRef.current.status === 'auth') {
+        setAuthReq(null);
+        latestRef.current.onUpdate({ status: 'connecting', error: '' });
+        try {
+          client.sendCredentials(packed);
+        } catch (err) {
+          latestRef.current.onUpdate({ status: 'error', error: errorMessage(err) });
+        }
+        return;
+      }
+
+      pendingCredsRef.current = packed;
+      lastAuthTypesRef.current = [];
+      authFailedRef.current = false;
+      securityHandledRef.current = false;
+      fatalRef.current = false;
+      proxyClosedRef.current = null;
+      reconnectCountRef.current = 0;
+      setAuthReq(null);
+      latestRef.current.onUpdate({ status: 'connecting', error: '' });
+      setConnectNonce((v) => v + 1);
+    },
+    [latestRef]
+  );
+
+  /* ----------------------------- shortcuts ----------------------------- */
+
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (event: KeyboardEvent) => {
+      const key = event.key.toLowerCase();
+      if (event.key === 'F11' || (event.ctrlKey && event.shiftKey && key === 'f')) {
+        event.preventDefault();
+        event.stopPropagation();
+        latestRef.current.onToggleFullscreen();
+        return;
+      }
+      if (event.ctrlKey && event.shiftKey && key === 's') {
+        event.preventDefault();
+        event.stopPropagation();
+        takeScreenshot();
+        return;
+      }
+      if (event.ctrlKey && event.shiftKey && key === 'v') {
+        event.preventDefault();
+        event.stopPropagation();
+        sendClipboard();
+        return;
+      }
+      if (event.key === 'Escape' && fullscreenRef.current && !authReq) {
+        const activeEl = document.activeElement as HTMLElement | null;
+        if (activeEl && activeEl.closest('.vnc-stage')) return;
+        if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA')) return;
+        if (document.querySelector('.modal-backdrop')) return;
+        event.preventDefault();
+        event.stopPropagation();
+        latestRef.current.onToggleFullscreen();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [active, authReq, takeScreenshot, sendClipboard, latestRef]);
+
+  /* ----------------------------- derived ----------------------------- */
+
+  const isConnected = session.status === 'connected';
+  const isBusy = session.status === 'connecting' || session.status === 'reconnecting' || session.status === 'auth';
+  const isError = session.status === 'error' || session.status === 'disconnected';
+  const zoomText =
+    session.scaleMode === 'remote'
+      ? '自动'
+      : session.scaleMode === 'actual'
+        ? '100%'
+        : session.scaleMode === 'custom'
+          ? `${session.zoom}%`
+          : `${isConnected && effectiveZoom ? effectiveZoom : '—'}%`;
+  const uptimeMs = isConnected ? Math.max(0, nowTick - (session.startedAt || startedAtRef.current || nowTick)) : 0;
+  const showStatusOverlay = !authReq && !isConnected;
+  const isFullscreenUiHidden = fullscreen && !fsUiVisible && !authReq;
+
+  const rxSparkline = useMemo(() => {
+    const values = rxHistory.length >= 2 ? rxHistory : [0, ...rxHistory, 0];
+    const max = Math.max(4096, ...values);
+    const width = 264;
+    const height = 52;
+    const stepX = values.length > 1 ? width / (values.length - 1) : width;
+    const pts = values.map((v, i) => `${(i * stepX).toFixed(1)},${(height - 3 - (v / max) * (height - 8)).toFixed(1)}`);
+    const line = `M ${pts.join(' L ')}`;
+    const area = `${line} L ${width},${height} L 0,${height} Z`;
+    return { line, area, width, height };
+  }, [rxHistory]);
+
+  const avatarGrad = session.isDemo ? 'grad-aurora' : 'grad-ocean';
+
+  return (
+    <div
+      className={`session-workspace ${active ? 'active' : 'hidden'} ${fullscreen ? 'fullscreen' : ''} ${
+        isFullscreenUiHidden ? 'ui-hidden' : ''
+      }`}
+      onMouseMove={fullscreen ? showFsUi : undefined}
+      onMouseDown={fullscreen ? showFsUi : undefined}
+    >
+      <div className="session-header-wrap">
+        <div className="session-header">
+          <div className="session-id">
+            <div className={`session-avatar ${avatarGrad}`}>
+              {session.isDemo ? <Sparkles size={18} /> : <Monitor size={18} />}
+            </div>
+            <div className="session-id-copy">
+              <div className="session-title-row">
+                <h2 title={session.name}>{session.name}</h2>
+                {session.isDemo && <span className="badge badge-accent">演示</span>}
+                {session.ssh.enabled && !session.isDemo && (
+                  <span className="badge badge-accent">
+                    <ShieldCheck size={10} /> SSH
+                  </span>
+                )}
+                {session.securityMode === 'x509plain' && !session.isDemo && (
+                  <span className="badge badge-success">
+                    <Lock size={10} /> X509Plain
+                  </span>
+                )}
+                {session.viewOnly && (
+                  <span className="badge badge-warning">
+                    <Eye size={10} /> 仅查看
+                  </span>
+                )}
+              </div>
+              <div className="session-sub">
+                <span className="mono">
+                  {session.isDemo ? '本地演示服务 · demo.lumina' : endpointLabel(session.host, session.port, session.ssh)}
+                </span>
+                {isConnected && session.width > 0 && (
+                  <span>
+                    {session.width} × {session.height}
+                  </span>
+                )}
+                {isConnected && session.rfbVersion && <span>RFB {session.rfbVersion}</span>}
+                {isConnected && (
+                  <span className="session-live">
+                    <span className="status-dot connected" /> 已连接
+                  </span>
+                )}
+                {isBusy && (
+                  <span className="session-live">
+                    <span className={`status-dot ${session.status}`} />{' '}
+                    {session.status === 'auth' ? '等待验证' : session.status === 'reconnecting' ? '重连中' : '连接中'}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="session-actions">
+            {isConnected && (
+              <div className="header-status" aria-label="会话状态">
+                {recording && (
+                  <span className="stage-rec">
+                    <span className="rec-dot" /> REC {formatClock(recordMs)}
+                  </span>
+                )}
+                {tlsInfo && (
+                  <span
+                    className="stage-chip"
+                    data-tooltip={`${tlsInfo.protocol} · ${tlsInfo.cipher}`}
+                  >
+                    <ShieldCheck size={12} /> TLS {tlsInfo.protocol.replace(/^TLSv?/i, '')}
+                  </span>
+                )}
+                <span className="stage-chip mono">↓ {formatRate(stats?.rxRate || 0)}</span>
+                <span className="stage-chip mono">↑ {formatRate(stats?.txRate || 0)}</span>
+                <span className="stage-chip mono">{formatClock(uptimeMs)}</span>
+              </div>
+            )}
+
+            <div className="zoom-control" title={scaleModeLabel(session.scaleMode, session.zoom)}>
+              <button className="zoom-btn" onClick={() => zoomBy(-10)} data-tooltip="缩小 10%">
+                <ZoomOut size={14} />
+              </button>
+              <button className="zoom-value" onClick={() => setScaleMode('actual')} data-tooltip="重置为 100%">
+                {zoomText}
+              </button>
+              <button className="zoom-btn" onClick={() => zoomBy(10)} data-tooltip="放大 10%">
+                <ZoomIn size={14} />
+              </button>
+            </div>
+
+            <div className="segmented session-scale">
+              <button
+                className={session.scaleMode === 'fit' ? 'active' : ''}
+                onClick={() => setScaleMode('fit')}
+                data-tooltip="适应窗口"
+              >
+                <Minimize2 size={13} />
+                <span>适应</span>
+              </button>
+              <button
+                className={session.scaleMode === 'actual' ? 'active' : ''}
+                onClick={() => setScaleMode('actual')}
+                data-tooltip="原始比例 100%"
+              >
+                <Square size={12} />
+                <span>1:1</span>
+              </button>
+              <button
+                className={session.scaleMode === 'remote' ? 'active' : ''}
+                onClick={() => setScaleMode('remote')}
+                data-tooltip="远程自适应分辨率"
+              >
+                <MonitorUp size={14} />
+                <span>自适应</span>
+              </button>
+            </div>
+
+            <div className="header-sep" />
+
+            <div className="quality-wrap" ref={qualityRef}>
+              <button
+                className={`header-pill-btn ${qualityOpen ? 'active' : ''}`}
+                onClick={() => setQualityOpen((v) => !v)}
+                data-tooltip="画质与压缩"
+              >
+                <SlidersHorizontal size={14} />
+                <span>{qualityPresetLabel(session.qualityLevel, session.compressionLevel)}</span>
+                <ChevronDown size={12} />
+              </button>
+              {qualityOpen && (
+                <div className="quality-popover">
+                  <div className="quality-popover-head">
+                    <strong>画质与压缩</strong>
+                    <span>
+                      画质 {session.qualityLevel} · 压缩 {session.compressionLevel}
+                    </span>
+                  </div>
+                  <div className="quality-presets">
+                    {QUALITY_PRESETS.map((preset) => {
+                      const active = session.qualityLevel === preset.q && session.compressionLevel === preset.c;
+                      return (
+                        <button
+                          key={preset.label}
+                          className={`quality-preset ${active ? 'active' : ''}`}
+                          onClick={() =>
+                            onUpdate({ qualityLevel: preset.q, compressionLevel: preset.c, ...(active ? {} : {}) })
+                          }
+                        >
+                          <strong>{preset.label}</strong>
+                          <span>{preset.desc}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <label className="slider-row quality-slider">
+                    <span>画质</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={9}
+                      value={session.qualityLevel}
+                      onChange={(e) => onUpdate({ qualityLevel: Number(e.target.value) })}
+                    />
+                    <b>{session.qualityLevel}</b>
+                  </label>
+                  <label className="slider-row quality-slider">
+                    <span>压缩</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={9}
+                      value={session.compressionLevel}
+                      onChange={(e) => onUpdate({ compressionLevel: Number(e.target.value) })}
+                    />
+                    <b>{session.compressionLevel}</b>
+                  </label>
+                  <p className="quality-hint">画质越高越清晰，压缩越高越省流量但更耗 CPU。设置立即生效。</p>
+                </div>
+              )}
+            </div>
+
+            <button className="icon-btn" onClick={sendClipboard} data-tooltip="发送本机剪贴板 (Ctrl+Shift+V)">
+              <ClipboardPaste size={16} />
+            </button>
+            <button className="icon-btn" onClick={takeScreenshot} data-tooltip="保存截图 (Ctrl+Shift+S)">
+              <Camera size={16} />
+            </button>
+            <button
+              className={`icon-btn ${recording ? 'recording active' : ''}`}
+              onClick={toggleRecording}
+              data-tooltip={recording ? `停止录制 (${formatClock(recordMs)})` : '录制会话画面 (WebM)'}
+            >
+              {recording ? <Square size={13} fill="currentColor" /> : <Video size={16} />}
+            </button>
+            <button
+              className={`icon-btn ${session.viewOnly ? 'active' : ''}`}
+              onClick={() => onUpdate({ viewOnly: !session.viewOnly })}
+              data-tooltip={session.viewOnly ? '仅查看模式：点击切换为可控制' : '切换为仅查看模式'}
+            >
+              {session.viewOnly ? <Lock size={15} /> : <MousePointer2 size={15} />}
+            </button>
+            <button className="icon-btn" onClick={onToggleFullscreen} data-tooltip="全屏 (F11)">
+              <Maximize2 size={16} />
+            </button>
+            <button
+              className={`icon-btn ${panelOpen ? 'active' : ''}`}
+              onClick={() => setPanelOpen((v) => !v)}
+              data-tooltip="会话信息面板"
+            >
+              <PanelRight size={16} />
+            </button>
+            <button className="icon-btn danger" onClick={onRequestClose} data-tooltip="断开并关闭标签页">
+              <Power size={16} />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div className="session-body">
+        <div className="session-stage-wrap">
+            <div className="vnc-stage">
+              <div className="vnc-target" ref={targetRef} />
+            </div>
+
+            {showStatusOverlay && (
+            <div className={`stage-overlay ${isError ? 'stage-overlay-error' : ''}`}>
+              {isError ? (
+                <div className="stage-message-card">
+                  <div className={`stage-message-icon ${session.status === 'disconnected' ? '' : 'error'}`}>
+                    {session.status === 'disconnected' ? <Info size={24} /> : <TriangleAlert size={24} />}
+                  </div>
+                  <h3>{session.status === 'disconnected' ? '会话已断开' : '无法连接到远程桌面'}</h3>
+                  <p className="stage-message-desc">{session.error || '连接已断开，你可以重新连接。'}</p>
+                  {session.securityMode === 'auto' && !session.isDemo && (
+                    <p className="stage-message-hint">
+                      提示：部分 TigerVNC 服务器只提供 X509Plain（TLS + 用户名密码）。可在「编辑连接 → 身份验证与安全」选择
+                      X509Plain 并填写 CA 证书路径。
+                    </p>
+                  )}
+                  <div className="stage-message-actions">
+                    <button className="btn btn-primary" onClick={manualReconnect}>
+                      <RefreshCw size={15} /> 重新连接
+                    </button>
+                    <button className="btn" onClick={onRequestClose}>
+                      关闭标签页
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="stage-message-card connecting-card">
+                  <div className="connecting-visual">
+                    <span className="connecting-ring ring-a" />
+                    <span className="connecting-ring ring-b" />
+                    <span className="connecting-core">
+                      {session.isDemo ? <Sparkles size={24} /> : <Monitor size={24} />}
+                    </span>
+                    <Loader2 size={78} className="spin connecting-spin" />
+                  </div>
+                  <h3>
+                    {session.status === 'reconnecting'
+                      ? '正在重新连接…'
+                      : session.status === 'auth'
+                        ? '等待身份验证…'
+                        : session.isDemo
+                          ? '正在启动演示桌面…'
+                          : '正在连接远程桌面…'}
+                  </h3>
+                  <p className="stage-message-desc">
+                    {session.error ||
+                      (session.isDemo
+                        ? '本地演示服务，无需网络与凭据'
+                        : session.ssh.enabled
+                          ? `${session.ssh.user}@${session.ssh.host} → ${hostPort(session.host, session.port)}`
+                          : hostPort(session.host, session.port))}
+                  </p>
+                  <div className="stage-message-actions">
+                    {session.status === 'reconnecting' && (
+                      <button className="btn btn-primary" onClick={manualReconnect}>
+                        <RefreshCw size={15} /> 立即重连
+                      </button>
+                    )}
+                    <button className="btn" onClick={onRequestClose}>
+                      取消
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+            {authReq && (
+              <AuthOverlay
+                key={authReq.seq}
+                session={session}
+                request={authReq}
+                onCancel={cancelAuth}
+                onSubmit={handleAuthSubmit}
+              />
+            )}
+          </div>
+
+        {panelOpen && (
+          <aside className="session-panel">
+            <div className="sp-scroll">
+              <section className="sp-section">
+                <h4>
+                  <Server size={13} /> 连接信息
+                </h4>
+                <div className="sp-kv">
+                  <div>
+                    <span>状态</span>
+                    <strong className={`sp-status ${session.status}`}>
+                      <span className={`status-dot ${session.status}`} />
+                      {session.status === 'connected'
+                        ? '已连接'
+                        : session.status === 'connecting'
+                          ? '连接中'
+                          : session.status === 'reconnecting'
+                            ? '重连中'
+                            : session.status === 'auth' || session.status === 'auth-failed'
+                              ? '身份验证'
+                              : session.status === 'disconnected'
+                                ? '已断开'
+                                : '连接失败'}
+                    </strong>
+                  </div>
+                  <div>
+                    <span>地址</span>
+                    <strong className="mono">
+                      {session.isDemo ? 'demo.lumina（本地）' : endpointLabel(session.host, session.port, session.ssh)}
+                    </strong>
+                  </div>
+                  <div>
+                    <span>远程桌面</span>
+                    <strong>{session.desktopName || '—'}</strong>
+                  </div>
+                  <div>
+                    <span>分辨率</span>
+                    <strong className="mono">{session.width ? `${session.width} × ${session.height}` : '—'}</strong>
+                  </div>
+                  <div>
+                    <span>协议</span>
+                    <strong className="mono">
+                      {session.rfbVersion ? `RFB ${session.rfbVersion}` : '—'}
+                      {tlsInfo ? ` · TLS ${tlsInfo.protocol.replace(/^TLSv?/i, '')}` : ''}
+                    </strong>
+                  </div>
+                  <div>
+                    <span>安全模式</span>
+                    <strong>
+                      {session.isDemo
+                        ? '本地演示'
+                        : session.securityMode === 'x509plain'
+                          ? 'X509Plain（TLS）'
+                          : '自动协商'}
+                    </strong>
+                  </div>
+                  {session.ssh.enabled && !session.isDemo && (
+                    <div>
+                      <span>SSH 隧道</span>
+                      <strong className="mono">
+                        {session.ssh.user}@{session.ssh.host}:{session.ssh.port}
+                      </strong>
+                    </div>
+                  )}
+                  {tlsInfo && (
+                    <div>
+                      <span>加密套件</span>
+                      <strong className="mono sp-small">{tlsInfo.cipher}</strong>
+                    </div>
+                  )}
+                  <div>
+                    <span>画面缩放</span>
+                    <strong>{scaleModeLabel(session.scaleMode, session.zoom)}</strong>
+                  </div>
+                  {isConnected && (
+                    <div>
+                      <span>已连接时长</span>
+                      <strong className="mono">{formatClock(uptimeMs)}</strong>
+                    </div>
+                  )}
+                </div>
+              </section>
+
+              <section className="sp-section">
+                <h4>
+                  <Activity size={13} /> 实时流量
+                </h4>
+                <div className="sp-traffic">
+                  <div className="sp-traffic-card">
+                    <span>
+                      <Wifi size={12} /> 下行
+                    </span>
+                    <strong>{formatRate(stats?.rxRate || 0)}</strong>
+                  </div>
+                  <div className="sp-traffic-card">
+                    <span>
+                      <Gauge size={12} /> 上行
+                    </span>
+                    <strong>{formatRate(stats?.txRate || 0)}</strong>
+                  </div>
+                </div>
+                <div className="sp-spark">
+                  <svg viewBox={`0 0 ${rxSparkline.width} ${rxSparkline.height}`} preserveAspectRatio="none">
+                    <defs>
+                      <linearGradient id={`rxg-${session.id}`} x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="var(--accent-solid)" stopOpacity="0.4" />
+                        <stop offset="100%" stopColor="var(--accent-solid)" stopOpacity="0" />
+                      </linearGradient>
+                    </defs>
+                    <path d={rxSparkline.area} fill={`url(#rxg-${session.id})`} />
+                    <path d={rxSparkline.line} fill="none" stroke="var(--accent-1)" strokeWidth="1.8" strokeLinejoin="round" />
+                  </svg>
+                  <span>实时下行速率（最近 48 秒）</span>
+                </div>
+                <div className="sp-total">
+                  <span>累计接收 {formatBytes(stats?.totalRx || 0)}</span>
+                  <span>累计发送 {formatBytes(stats?.totalTx || 0)}</span>
+                </div>
+              </section>
+
+              <section className="sp-section">
+                <h4>
+                  <Keyboard size={13} /> 发送特殊按键
+                </h4>
+                <button className="special-key primary" onClick={sendCtrlAltDel} disabled={!isConnected || session.viewOnly}>
+                  <span>Ctrl + Alt + Del</span>
+                  <em>系统安全选项</em>
+                </button>
+                <div className="special-grid">
+                  {SPECIAL_KEY_ACTIONS.map((action) => (
+                    <button
+                      key={action.id}
+                      className="special-key"
+                      onClick={() => sendSpecialChord(action.chord)}
+                      disabled={!isConnected || session.viewOnly}
+                      title={action.hint}
+                    >
+                      {action.label}
+                    </button>
+                  ))}
+                </div>
+              </section>
+
+              <section className="sp-section">
+                <h4>
+                  <ClipboardPaste size={13} /> 剪贴板
+                  <button className="sp-link" onClick={sendClipboard} disabled={!isConnected}>
+                    发送本机
+                  </button>
+                </h4>
+                {clipboardHistory.length === 0 ? (
+                  <p className="sp-hint">远程复制的文本会出现在这里；点击工具栏剪贴板按钮可把本机文本发送到远程。</p>
+                ) : (
+                  <div className="clip-list">
+                    {clipboardHistory.slice(0, 5).map((text, index) => (
+                      <div className="clip-item" key={`${index}-${text.slice(0, 12)}`}>
+                        <span className="clip-text" title={text}>
+                          {text.replace(/\s+/g, ' ').slice(0, 120)}
+                        </span>
+                        <div className="clip-actions">
+                          <button
+                            onClick={async () => {
+                              await window.lumina.clipboard.writeText(text);
+                              onNotify('已复制到本机剪贴板', 'success', 1800);
+                            }}
+                            data-tooltip="复制到本机"
+                          >
+                            <Copy size={12} />
+                          </button>
+                          <button
+                            onClick={() => {
+                              const client = rfbRef.current;
+                              if (client && sessionRef.current.status === 'connected') {
+                                client.clipboardPasteFrom(text);
+                                onNotify('已发送到远程剪贴板，请在远程按 Ctrl+V 粘贴', 'success', 2800);
+                              }
+                            }}
+                            disabled={!isConnected}
+                            data-tooltip="发送到远程"
+                          >
+                            <ClipboardPaste size={12} />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              {!session.connectionId && !session.isDemo && onSaveAsConnection && (
+                <section className="sp-section">
+                  <button className="btn btn-block" onClick={() => onSaveAsConnection(session)}>
+                    <Save size={15} /> 保存为常用连接
+                  </button>
+                </section>
+              )}
+
+              <section className="sp-section sp-tips">
+                <h4>
+                  <Info size={13} /> 操作提示
+                </h4>
+                <ul>
+                  <li>点击画面即可让键盘输入发送到远程主机。</li>
+                  <li>在“原始比例”或自定义缩放下，可滚动画面查看超出区域。</li>
+                  <li>录制会保存为 WebM 文件，包含完整分辨率画面。</li>
+                </ul>
+              </section>
+            </div>
+          </aside>
+        )}
+      </div>
+
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/*  Authentication overlay                                             */
+/* ------------------------------------------------------------------ */
+
+interface AuthOverlayProps {
+  session: Session;
+  request: AuthRequest;
+  onCancel: () => void;
+  onSubmit: (creds: { username: string; password: string; target?: string; save: boolean }) => Promise<void>;
+}
+
+function AuthOverlay({ session, request, onCancel, onSubmit }: AuthOverlayProps) {
+  const needUsername = request.types.includes('username') || session.securityMode === 'x509plain';
+  const needTarget = request.types.includes('target');
+  const [username, setUsername] = useState(session.username || '');
+  const [password, setPassword] = useState('');
+  const [target, setTarget] = useState('');
+  const [save, setSave] = useState(Boolean(session.connectionId));
+  const [show, setShow] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const passwordRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      if (session.username || needUsername) {
+        if (!session.username) passwordRef.current?.focus();
+        else passwordRef.current?.focus();
+      } else {
+        passwordRef.current?.focus();
+      }
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [session.username, needUsername]);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!password) return;
+    setBusy(true);
+    try {
+      await onSubmit({
+        username: needUsername ? username.trim() : '',
+        password,
+        target: needTarget ? target.trim() : undefined,
+        save,
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const isTls = session.securityMode === 'x509plain';
+
+  return (
+    <div className="auth-overlay">
+      <form className="auth-card" onSubmit={submit}>
+        <div className={`auth-icon ${isTls ? 'grad-forest' : 'grad-aurora'}`}>
+          <Lock size={21} />
+        </div>
+        <h3>需要身份验证</h3>
+        <p className="auth-sub">
+          {isTls
+            ? `通过 X509Plain（TLS）连接到 ${session.host}`
+            : `远程主机 ${hostPort(session.host, session.port)} 请求凭据以继续连接`}
+        </p>
+        {isTls && (
+          <div className="auth-tls-badge">
+            <ShieldCheck size={13} /> 已通过 CA 证书校验的 TLS 加密通道
+          </div>
+        )}
+        {request.error && (
+          <div className="auth-error">
+            <TriangleAlert size={14} />
+            {request.error}
+          </div>
+        )}
+
+        {needUsername && (
+          <label className="field auth-field">
+            <span className="field-label">用户名</span>
+            <div className="input-wrap">
+              <Server size={14} />
+              <input
+                className="input"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="请输入用户名"
+                autoComplete="off"
+                spellCheck={false}
+                disabled={busy}
+              />
+            </div>
+          </label>
+        )}
+
+        <label className="field auth-field">
+          <span className="field-label">密码</span>
+          <div className="input-wrap">
+            <Lock size={14} />
+            <input
+              ref={passwordRef}
+              className="input has-suffix"
+              type={show ? 'text' : 'password'}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="请输入密码"
+              autoComplete="off"
+              spellCheck={false}
+              disabled={busy}
+            />
+            <button
+              type="button"
+              className="icon-btn input-suffix-btn"
+              onClick={() => setShow((v) => !v)}
+              aria-label={show ? '隐藏密码' : '显示密码'}
+            >
+              {show ? <EyeOff size={15} /> : <Eye size={15} />}
+            </button>
+          </div>
+        </label>
+
+        {needTarget && (
+          <label className="field auth-field">
+            <span className="field-label">XVP 目标</span>
+            <input
+              className="input"
+              value={target}
+              onChange={(e) => setTarget(e.target.value)}
+              placeholder="XVP 实例名称"
+              disabled={busy}
+            />
+          </label>
+        )}
+
+        {session.connectionId ? (
+          <label className="checkbox-inline auth-save">
+            <input type="checkbox" checked={save} onChange={(e) => setSave(e.target.checked)} disabled={busy} />
+            加密保存凭据到此连接，下次自动登录
+          </label>
+        ) : (
+          <p className="auth-hint">连接成功后，可在右侧面板将其保存为常用连接。</p>
+        )}
+
+        <div className="auth-actions">
+          <button type="button" className="btn btn-ghost" onClick={onCancel} disabled={busy}>
+            取消
+          </button>
+          <button type="submit" className="btn btn-primary" disabled={busy || !password || (needUsername && !username.trim())}>
+            {busy ? <Loader2 size={15} className="spin" /> : <ShieldCheck size={15} />}
+            {busy ? '验证中…' : '验证并连接'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

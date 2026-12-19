@@ -1,0 +1,85 @@
+{
+  "name": "lumina-vnc",
+  "productName": "Lumina VNC",
+  "version": "1.0.0",
+  "description": "Lumina VNC — 精致、功能完整的现代 VNC 远程桌面客户端",
+  "main": "electron/main.cjs",
+  "author": "Lumina",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "start": "electron .",
+    "app": "npm run build && electron .",
+    "assets": "node scripts/generate-assets.cjs",
+    "mock-vnc": "node scripts/mock-vnc-server.cjs",
+    "test:demo": "node scripts/e2e-demo.cjs",
+    "test:full": "node scripts/e2e-full.cjs",
+    "test:reconnect": "node scripts/e2e-reconnect.cjs",
+    "test:x509": "node scripts/e2e-x509.cjs",
+    "test:provision": "node scripts/e2e-provision.cjs",
+    "test:packaged": "node scripts/e2e-packaged.cjs",
+    "test": "npm run test:demo && npm run test:full && npm run test:reconnect && npm run test:x509",
+    "dist:dir": "npm run build && electron-builder --linux dir",
+    "dist": "npm run build && electron-builder --linux AppImage"
+  },
+  "dependencies": {
+    "pngjs": "^7.0.0",
+    "ssh2": "^1.17.0",
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "@fontsource-variable/inter": "^5.2.8",
+    "@fontsource-variable/jetbrains-mono": "^5.2.8",
+    "@novnc/novnc": "^1.7.0",
+    "@resvg/resvg-js": "^2.6.2",
+    "@types/node": "^24.3.0",
+    "@types/react": "^19.1.12",
+    "@types/react-dom": "^19.1.9",
+    "@types/ws": "^8.18.1",
+    "@vitejs/plugin-react": "^5.0.2",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.0.12",
+    "lucide-react": "^0.544.0",
+    "playwright-core": "^1.55.0",
+    "react": "^19.1.1",
+    "react-dom": "^19.1.1",
+    "typescript": "^5.9.2",
+    "vite": "^7.1.4"
+  },
+  "build": {
+    "appId": "com.lumina.vnc",
+    "productName": "Lumina VNC",
+    "copyright": "Copyright © 2026 Lumina VNC",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "package.json"
+    ],
+    "asar": true,
+    "linux": {
+      "target": [
+        "dir"
+      ],
+      "category": "Network",
+      "icon": "build/icon.png",
+      "executableName": "lumina-vnc",
+      "synopsis": "精致、功能完整的现代 VNC 远程桌面客户端",
+      "description": "Lumina VNC 是一款基于 Electron、React 与 noVNC 的现代 VNC 客户端，支持多标签会话、X509Plain/TLS、SSH 隧道、画质调节、剪贴板同步、截图与 WebM 录制。",
+      "desktop": {
+        "entry": {
+          "Name": "Lumina VNC",
+          "Comment": "现代 VNC 远程桌面客户端",
+          "Categories": "Network;RemoteAccess;",
+          "StartupWMClass": "lumina-vnc"
+        }
+      }
+    },
+    "artifactName": "Lumina-VNC-${version}-${arch}.${ext}"
+  }
+}

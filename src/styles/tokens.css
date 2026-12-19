@@ -1,0 +1,129 @@
+:root {
+  --font-sans: 'Inter Variable', 'Noto Sans CJK SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'Noto Sans Mono CJK SC', 'DejaVu Sans Mono', monospace;
+  --titlebar-h: 46px;
+  --sidebar-w: 276px;
+  --radius-xs: 7px;
+  --radius-sm: 9px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 22px;
+  --ease: cubic-bezier(0.22, 0.8, 0.26, 1);
+
+  --accent-1: #8b7bff;
+  --accent-2: #4f8cff;
+  --accent-3: #3dd6f5;
+  --accent-solid: #7c6bff;
+  --accent-grad: linear-gradient(135deg, var(--accent-1), var(--accent-2) 55%, var(--accent-3));
+  --accent-soft: color-mix(in srgb, var(--accent-solid) 15%, transparent);
+  --accent-soft-strong: color-mix(in srgb, var(--accent-solid) 24%, transparent);
+  --accent-border: color-mix(in srgb, var(--accent-solid) 42%, transparent);
+  --accent-glow: color-mix(in srgb, var(--accent-solid) 55%, transparent);
+  --accent-contrast: #ffffff;
+}
+
+:root[data-accent='ocean'] {
+  --accent-1: #4b9bff;
+  --accent-2: #2f7bff;
+  --accent-3: #22d3ee;
+  --accent-solid: #3b8bff;
+}
+
+:root[data-accent='sunset'] {
+  --accent-1: #ff8a5c;
+  --accent-2: #ff5f7e;
+  --accent-3: #ff4db2;
+  --accent-solid: #ff6b6b;
+}
+
+:root[data-accent='emerald'] {
+  --accent-1: #34d399;
+  --accent-2: #19c37d;
+  --accent-3: #2dd4bf;
+  --accent-solid: #22c58b;
+}
+
+:root[data-accent='gold'] {
+  --accent-1: #ffd166;
+  --accent-2: #ffb347;
+  --accent-3: #ff8c69;
+  --accent-solid: #f6b443;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #06070d;
+  --bg-2: #090b15;
+  --surface: rgba(18, 22, 39, 0.78);
+  --surface-solid: #111524;
+  --surface-2: #161b2e;
+  --surface-3: #1d2339;
+  --surface-hover: rgba(255, 255, 255, 0.055);
+  --border: rgba(255, 255, 255, 0.075);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --hairline: rgba(255, 255, 255, 0.06);
+  --text: #f3f5fc;
+  --text-2: #b9c1d9;
+  --muted: #808aa7;
+  --faint: #5a627e;
+  --input-bg: rgba(7, 9, 18, 0.62);
+  --sidebar-bg: rgba(9, 11, 21, 0.82);
+  --titlebar-bg: rgba(7, 9, 17, 0.86);
+  --glass-bg: rgba(15, 19, 34, 0.74);
+  --glass-border: rgba(255, 255, 255, 0.085);
+  --shadow-sm: 0 4px 14px rgba(0, 0, 0, 0.25);
+  --shadow-md: 0 14px 36px rgba(0, 0, 0, 0.38);
+  --shadow-lg: 0 28px 80px rgba(0, 0, 0, 0.55);
+  --danger: #ff607c;
+  --danger-soft: rgba(255, 96, 124, 0.14);
+  --success: #3ddc97;
+  --success-soft: rgba(61, 220, 151, 0.14);
+  --warning: #ffb454;
+  --warning-soft: rgba(255, 180, 84, 0.14);
+  --info: #57b8ff;
+  --stage-bg: #070810;
+  --stage-dot: rgba(255, 255, 255, 0.045);
+  --scrollbar: rgba(255, 255, 255, 0.14);
+  --scrollbar-hover: rgba(255, 255, 255, 0.24);
+  --selection: color-mix(in srgb, var(--accent-solid) 38%, transparent);
+  --grid-line: rgba(255, 255, 255, 0.035);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --bg: #eef1f8;
+  --bg-2: #e7ebf5;
+  --surface: rgba(255, 255, 255, 0.84);
+  --surface-solid: #ffffff;
+  --surface-2: #f4f6fc;
+  --surface-3: #e9edf7;
+  --surface-hover: rgba(15, 23, 42, 0.05);
+  --border: rgba(15, 23, 42, 0.085);
+  --border-strong: rgba(15, 23, 42, 0.16);
+  --hairline: rgba(15, 23, 42, 0.07);
+  --text: #141a2e;
+  --text-2: #3d4763;
+  --muted: #69738e;
+  --faint: #96a0b8;
+  --input-bg: rgba(255, 255, 255, 0.9);
+  --sidebar-bg: rgba(255, 255, 255, 0.78);
+  --titlebar-bg: rgba(255, 255, 255, 0.8);
+  --glass-bg: rgba(255, 255, 255, 0.78);
+  --glass-border: rgba(15, 23, 42, 0.09);
+  --shadow-sm: 0 4px 12px rgba(31, 41, 70, 0.08);
+  --shadow-md: 0 16px 38px rgba(31, 41, 70, 0.14);
+  --shadow-lg: 0 30px 80px rgba(31, 41, 70, 0.2);
+  --danger: #e54865;
+  --danger-soft: rgba(229, 72, 101, 0.1);
+  --success: #14b877;
+  --success-soft: rgba(20, 184, 119, 0.12);
+  --warning: #e59322;
+  --warning-soft: rgba(229, 147, 34, 0.13);
+  --info: #2b8fe8;
+  --stage-bg: #0a0c16;
+  --stage-dot: rgba(255, 255, 255, 0.05);
+  --scrollbar: rgba(15, 23, 42, 0.18);
+  --scrollbar-hover: rgba(15, 23, 42, 0.3);
+  --selection: color-mix(in srgb, var(--accent-solid) 25%, transparent);
+  --grid-line: rgba(15, 23, 42, 0.04);
+}
