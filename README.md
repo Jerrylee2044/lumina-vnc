@@ -356,6 +356,15 @@ Debian/Ubuntu 系也可直接从 GitHub Releases 下载 `.deb` 安装包。
 - 资源监控只执行读取 `/proc/stat`、`/proc/meminfo`、`df -Pk /` 与 `/proc/loadavg` 的只读命令，不会修改远端系统。
 - SFTP 复用已加密保存的 SSH 凭据（`ssh.passwordEnc` / `monitorPasswordEnc`），不会把密码传给渲染进程；上传操作受远端 SSH 账号文件权限限制。
 
+## 性能与后台节流
+
+为改善长期多会话运行体验，客户端内置以下节流策略：
+
+- 后台标签页与最小化窗口会暂停连接时长/录制计时刷新、停止资源监控 SSH 采样与流量状态更新；切换回前台后自动恢复。
+- 资源监控自适应轮询：CPU 与内存每 2 秒采样，根分区磁盘与平均负载每 5 次采样（约 10 秒）更新一次。
+- 录制数据按 MediaRecorder 数据块流式写入主进程临时文件，停止时再保存到目标路径，避免长时间录制持续占用渲染进程内存；默认 20fps / 4 Mbps VP8/VP9 WebM。
+- 高频计时拆分为独立组件，避免整个会话工作区每秒重渲染；隐藏会话不再参与 React 状态协调。
+
 ## 常见问题与排查
 
 **Q：连接 X509Plain 服务器提示“无法读取 CA 证书文件”或证书校验失败？**
@@ -381,7 +390,7 @@ A：通过“设置 → 数据与安全 → 导出配置”导出连接与设置
 - 这是一个 VNC **客户端**（RFB 协议），不提供 VNC 服务端功能。
 - VNC/noVNC 协议本身不提供文件传输或音频通道，因此客户端不包含这两项能力；如需文件传输可在远程会话内使用远程主机上的工具。
 - 剪贴板：远程 → 本机自动同步文本；本机 → 远程依赖 `ClientCutText`。若服务器不支持 Extended Clipboard，标准 RFB 剪贴板为 Latin-1，中文等非 Latin-1 字符在部分服务器上可能无法正确传输（noVNC 的原生行为）。
-- 录制使用浏览器 `MediaRecorder` 生成 WebM（优先 VP9，其次 VP8）；无损/MP4 录制暂不支持。录制数据在保存前会暂存在内存中，不建议超长时间连续录制。
+- 录制使用浏览器 `MediaRecorder` 生成 WebM（优先 VP9，其次 VP8）；无损/MP4 录制暂不支持。录制数据会分块写入临时文件，避免长时间录制占用大量内存，保存后自动清理临时文件。
 - X509Plain 桥接当前面向 TigerVNC 的 `X509Plain` 子类型（TLS + 用户名密码，子类型号 262/263），不覆盖 X509Vnc 等其他 TLS 子类型。
 - 命令行/桌面启动器传入的 `vnc://host:port` 形式作为快速连接目标处理；`x-scheme-handler/vnc` 已写入桌面文件，是否生效取决于桌面环境的 MIME 关联设置。
 - 一键初始化需要远端账号具有 root 或免密/可提权的 sudo 权限；包管理完整支持 APT（Debian/Ubuntu 系），dnf/yum 为尽力支持。
@@ -399,10 +408,10 @@ npm run test:demo          # 演示流程端到端测试（26 项）
 npm run test:full          # 模拟 VNC 服务：认证/输入/多标签/全屏/导入导出/SFTP 入口（32 项）
 npm run test:reconnect     # 断线自动重连、SSH 错误提示（7 项）
 npm run test:x509          # 本地模拟 X509Plain 服务器：SNI/CA/认证失败重试/探测（15 项）
-npm run test:monitor       # 模拟 SSH 服务器：远程资源监控采集与面板显示（8 项）
+npm run test:monitor       # 模拟 SSH 服务器：远程资源监控采集、自适应轮询与面板显示（9 项）
 npm run test:provision     # 一键初始化远程桌面端到端测试（需要可 SSH 登录的测试目标）
 npm run test:packaged      # 已安装的打包版本冒烟测试（3 项，需先 install-local.sh）
-npm test                   # 前五项串行执行（共 88 项）
+npm test                   # 前五项串行执行（共 89 项）
 npm run mock-vnc -- --port 5901 --auth vnc --fail-first
 ```
 

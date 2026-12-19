@@ -168,6 +168,26 @@ function PanelSectionHead({
   );
 }
 
+function ElapsedClock({
+  startedAt,
+  enabled,
+  intervalMs = 1000,
+}: {
+  startedAt: number;
+  enabled: boolean;
+  intervalMs?: number;
+}) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!enabled) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), intervalMs);
+    return () => window.clearInterval(timer);
+  }, [enabled, startedAt, intervalMs]);
+  if (!enabled || !startedAt) return <>00:00</>;
+  return <>{formatClock(Math.max(0, now - startedAt))}</>;
+}
+
 function timestampSlug(): string {
   const d = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -275,11 +295,14 @@ export function SessionWorkspace({
   const freshRef = useRef(false);
   const discardRecordingRef = useRef(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
-  const recordChunksRef = useRef<Blob[]>([]);
-  const recordTimerRef = useRef<number | null>(null);
+  const recordTokenRef = useRef<string | null>(null);
+  const recordAppendChainRef = useRef<Promise<void>>(Promise.resolve());
+  const recordAppendErrorRef = useRef('');
+  const recordBytesRef = useRef(0);
   const recordDrawTimerRef = useRef<number | null>(null);
   const recordCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const recordStartedRef = useRef(0);
+  const foregroundRef = useRef(true);
 
   const [connectNonce, setConnectNonce] = useState(0);
   const [authReq, setAuthReq] = useState<AuthRequest | null>(null);
@@ -302,9 +325,8 @@ export function SessionWorkspace({
   const [qualityOpen, setQualityOpen] = useState(false);
   const qualityRef = useRef<HTMLDivElement>(null);
   const [effectiveZoom, setEffectiveZoom] = useState<number | null>(null);
-  const [nowTick, setNowTick] = useState(Date.now());
   const [recording, setRecording] = useState(false);
-  const [recordMs, setRecordMs] = useState(0);
+  const [documentVisible, setDocumentVisible] = useState(() => typeof document === 'undefined' || !document.hidden);
   const [clipboardHistory, setClipboardHistory] = useState<string[]>([]);
   const [fsUiVisible, setFsUiVisible] = useState(true);
   const fsTimerRef = useRef<number | null>(null);
@@ -378,7 +400,7 @@ export function SessionWorkspace({
 
   useEffect(() => {
     const offStats = window.lumina.vnc.onStats((incoming) => {
-      if (incoming.proxyId !== proxyIdRef.current) return;
+      if (incoming.proxyId !== proxyIdRef.current || !foregroundRef.current) return;
       setStats(incoming);
       setRxHistory((prev) => [...prev.slice(-47), incoming.rxRate]);
     });
@@ -747,7 +769,6 @@ export function SessionWorkspace({
       mountedRef.current = false;
       manualRef.current = true;
       if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
-      if (recordTimerRef.current) window.clearInterval(recordTimerRef.current);
       if (recordDrawTimerRef.current) window.clearInterval(recordDrawTimerRef.current);
       if (fsTimerRef.current) window.clearTimeout(fsTimerRef.current);
       if (connectedOnceRef.current && !historyRecordedRef.current) {
@@ -796,19 +817,20 @@ export function SessionWorkspace({
   }, [session.scaleMode, session.zoom, onUpdate, onNotify]);
 
   useEffect(() => {
-    if (session.status !== 'connected') return;
-    const id = window.setInterval(() => {
-      const z = readEffectiveZoom(rfbRef.current);
-      if (z !== null) setEffectiveZoom((prev) => (prev === z ? prev : z));
-    }, 600);
-    return () => window.clearInterval(id);
-  }, [session.status]);
+    const onVisibility = () => setDocumentVisible(!document.hidden);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
 
   useEffect(() => {
-    if (session.status !== 'connected') return;
-    const id = window.setInterval(() => setNowTick(Date.now()), 1000);
+    if (session.status !== 'connected' || !foregroundRef.current) return;
+    const id = window.setInterval(() => {
+      if (!foregroundRef.current) return;
+      const z = readEffectiveZoom(rfbRef.current);
+      if (z !== null) setEffectiveZoom((prev) => (prev === z ? prev : z));
+    }, 800);
     return () => window.clearInterval(id);
-  }, [session.status]);
+  }, [session.status, active, documentVisible]);
 
   useEffect(() => {
     if (!qualityOpen) return;
@@ -927,10 +949,6 @@ export function SessionWorkspace({
     (discard = false) => {
       if (discard) discardRecordingRef.current = true;
       const recorder = recorderRef.current;
-      if (recordTimerRef.current) {
-        window.clearInterval(recordTimerRef.current);
-        recordTimerRef.current = null;
-      }
       if (recordDrawTimerRef.current) {
         window.clearInterval(recordDrawTimerRef.current);
         recordDrawTimerRef.current = null;
@@ -945,13 +963,14 @@ export function SessionWorkspace({
     []
   );
 
-  const startRecording = useCallback(() => {
+  const startRecording = useCallback(async () => {
     const client = rfbRef.current;
     const source: HTMLCanvasElement | null = client?._canvas || null;
     if (!source || !source.width || !source.height || typeof HTMLCanvasElement.prototype.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
       latestRef.current.onNotify('当前环境不支持画面录制', 'error');
       return;
     }
+    let token = '';
     try {
       // Capture from a compositing canvas that is repainted continuously. VNC
       // frames are often static between updates, and captureStream() only emits
@@ -975,21 +994,35 @@ export function SessionWorkspace({
       recordDrawTimerRef.current = drawTimer;
       recordCanvasRef.current = recordCanvas;
 
-      const stream = recordCanvas.captureStream(25);
+      const started = await window.lumina.files.startRecording();
+      token = started.token;
+      recordTokenRef.current = token;
+      recordAppendChainRef.current = Promise.resolve();
+      recordAppendErrorRef.current = '';
+      recordBytesRef.current = 0;
+
+      const RECORD_FPS = 20;
+      const stream = recordCanvas.captureStream(RECORD_FPS);
       const candidates = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
       const mimeType = candidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
-      const recorder = new MediaRecorder(stream, mimeType ? { mimeType, videoBitsPerSecond: 6_000_000 } : undefined);
-      recordChunksRef.current = [];
+      const recorder = new MediaRecorder(stream, mimeType ? { mimeType, videoBitsPerSecond: 4_000_000 } : undefined);
       discardRecordingRef.current = false;
       recordStartedRef.current = Date.now();
       recorder.ondataavailable = (event) => {
-        if (event.data && event.data.size > 0) recordChunksRef.current.push(event.data);
+        if (!event.data || event.data.size <= 0) return;
+        const currentToken = recordTokenRef.current;
+        if (!currentToken) return;
+        recordBytesRef.current += event.data.size;
+        recordAppendChainRef.current = recordAppendChainRef.current.then(async () => {
+          try {
+            const bytes = new Uint8Array(await event.data.arrayBuffer());
+            await window.lumina.files.appendRecording(currentToken, bytes);
+          } catch (err) {
+            recordAppendErrorRef.current = errorMessage(err);
+          }
+        });
       };
       recorder.onstop = async () => {
-        if (recordTimerRef.current) {
-          window.clearInterval(recordTimerRef.current);
-          recordTimerRef.current = null;
-        }
         if (recordDrawTimerRef.current) {
           window.clearInterval(recordDrawTimerRef.current);
           recordDrawTimerRef.current = null;
@@ -999,21 +1032,26 @@ export function SessionWorkspace({
           stream.getTracks().forEach((track) => track.stop());
         } catch {}
         recorderRef.current = null;
+        const currentToken = recordTokenRef.current;
+        recordTokenRef.current = null;
+        await recordAppendChainRef.current.catch(() => {});
         if (discardRecordingRef.current) {
-          recordChunksRef.current = [];
+          if (currentToken) window.lumina.files.cancelRecording(currentToken).catch(() => {});
           return;
         }
-        const chunks = recordChunksRef.current;
-        recordChunksRef.current = [];
-        if (!chunks.length) {
+        if (!currentToken || recordBytesRef.current === 0) {
+          if (currentToken) window.lumina.files.cancelRecording(currentToken).catch(() => {});
           latestRef.current.onNotify('录制未捕获到画面，请稍后重试', 'error');
           return;
         }
-        const blob = new Blob(chunks, { type: mimeType || 'video/webm' });
+        if (recordAppendErrorRef.current) {
+          window.lumina.files.cancelRecording(currentToken).catch(() => {});
+          latestRef.current.onNotify(`保存录像失败：${recordAppendErrorRef.current}`, 'error');
+          return;
+        }
         try {
-          const buffer = new Uint8Array(await blob.arrayBuffer());
           const safeName = sessionRef.current.name.replace(/[\\/:*?"<>|\s]+/g, '-').replace(/^-+|-+$/g, '') || 'session';
-          const res = await window.lumina.files.saveVideo(buffer, `${safeName}-${timestampSlug()}.webm`);
+          const res = await window.lumina.files.finishRecording(currentToken, `${safeName}-${timestampSlug()}.webm`);
           if (res.saved) latestRef.current.onNotify(`录像已保存：${res.path}`, 'success', 5000);
         } catch (err) {
           latestRef.current.onNotify(`保存录像失败：${errorMessage(err)}`, 'error');
@@ -1022,12 +1060,10 @@ export function SessionWorkspace({
       recorder.start(1000);
       recorderRef.current = recorder;
       setRecording(true);
-      setRecordMs(0);
-      recordTimerRef.current = window.setInterval(() => {
-        setRecordMs(Date.now() - recordStartedRef.current);
-      }, 500);
       latestRef.current.onNotify('开始录制会话画面（WebM）', 'info', 2400);
     } catch (err) {
+      if (token) window.lumina.files.cancelRecording(token).catch(() => {});
+      recordTokenRef.current = null;
       if (recordDrawTimerRef.current) {
         window.clearInterval(recordDrawTimerRef.current);
         recordDrawTimerRef.current = null;
@@ -1201,9 +1237,11 @@ export function SessionWorkspace({
   /* ----------------------------- derived ----------------------------- */
 
   const isConnected = session.status === 'connected';
+  const foreground = active && documentVisible;
+  foregroundRef.current = foreground;
 
   useEffect(() => {
-    if (!isConnected || session.isDemo || !session.connectionId) {
+    if (!isConnected || !foreground || session.isDemo || !session.connectionId) {
       setMonitorStats(null);
       return;
     }
@@ -1239,7 +1277,7 @@ export function SessionWorkspace({
         if (monitorIdRef.current === current) monitorIdRef.current = null;
       }
     };
-  }, [isConnected, session.isDemo, session.connectionId]);
+  }, [isConnected, foreground, session.isDemo, session.connectionId]);
   const isBusy = session.status === 'connecting' || session.status === 'reconnecting' || session.status === 'auth';
   const isError = session.status === 'error' || session.status === 'disconnected';
   const zoomText =
@@ -1250,7 +1288,6 @@ export function SessionWorkspace({
         : session.scaleMode === 'custom'
           ? `${session.zoom}%`
           : `${isConnected && effectiveZoom ? effectiveZoom : '—'}%`;
-  const uptimeMs = isConnected ? Math.max(0, nowTick - (session.startedAt || startedAtRef.current || nowTick)) : 0;
   const showStatusOverlay = !authReq && !isConnected;
   const isFullscreenUiHidden = fullscreen && !fsUiVisible && !authReq;
 
@@ -1332,7 +1369,8 @@ export function SessionWorkspace({
               <div className="header-status" aria-label="会话状态">
                 {recording && (
                   <span className="stage-rec">
-                    <span className="rec-dot" /> REC {formatClock(recordMs)}
+                    <span className="rec-dot" /> REC{' '}
+                    <ElapsedClock startedAt={recordStartedRef.current} enabled={recording} intervalMs={500} />
                   </span>
                 )}
                 {tlsInfo && (
@@ -1345,7 +1383,12 @@ export function SessionWorkspace({
                 )}
                 <span className="stage-chip mono">↓ {formatRate(stats?.rxRate || 0)}</span>
                 <span className="stage-chip mono">↑ {formatRate(stats?.txRate || 0)}</span>
-                <span className="stage-chip mono">{formatClock(uptimeMs)}</span>
+                <span className="stage-chip mono">
+                  <ElapsedClock
+                    startedAt={session.startedAt || startedAtRef.current || 0}
+                    enabled={isConnected && foreground}
+                  />
+                </span>
               </div>
             )}
 
@@ -1461,7 +1504,7 @@ export function SessionWorkspace({
             <button
               className={`icon-btn ${recording ? 'recording active' : ''}`}
               onClick={toggleRecording}
-              data-tooltip={recording ? `停止录制 (${formatClock(recordMs)})` : '录制会话画面 (WebM)'}
+              data-tooltip={recording ? '停止录制' : '录制会话画面 (WebM)'}
             >
               {recording ? <Square size={13} fill="currentColor" /> : <Video size={16} />}
             </button>
@@ -1653,7 +1696,12 @@ export function SessionWorkspace({
                   {isConnected && (
                     <div>
                       <span>已连接时长</span>
-                      <strong className="mono">{formatClock(uptimeMs)}</strong>
+                      <strong className="mono">
+                        <ElapsedClock
+                          startedAt={session.startedAt || startedAtRef.current || 0}
+                          enabled={isConnected && foreground}
+                        />
+                      </strong>
                     </div>
                   )}
                 </div>

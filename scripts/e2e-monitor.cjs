@@ -28,6 +28,7 @@ const MOCK_METRICS = [
   const vncInfo = await vnc.start();
 
   const hostKey = utils.generateKeyPairSync('ed25519');
+  const execCommands = [];
   const sshServer = new Server({ hostKeys: [Buffer.from(hostKey.private)] }, (client) => {
     client.on('authentication', (ctx) => {
       if (ctx.method === 'password' && ctx.username === 'monitor' && ctx.password === 'monitor-pass') ctx.accept();
@@ -36,7 +37,8 @@ const MOCK_METRICS = [
     client.on('ready', () => {
       client.on('session', (accept) => {
         const session = accept();
-        session.on('exec', (acceptExec) => {
+        session.on('exec', (acceptExec, _reject, info) => {
+          execCommands.push(String(info?.command || ''));
           const stream = acceptExec();
           stream.write(MOCK_METRICS);
           stream.exit(0);
@@ -109,6 +111,11 @@ const MOCK_METRICS = [
   check('remote resource section shows CPU / memory / disk', resource.items.length === 3 && resource.items.some((t) => t.includes('CPU') && t.includes('20%')) && resource.items.some((t) => t.includes('内存') && t.includes('75%')) && resource.items.some((t) => t.includes('硬盘') && t.includes('40%')), resource.items.join(' ; '));
   check('resource bars reflect percentages', resource.bars.length === 3 && resource.bars.some((w) => w.startsWith('20')) && resource.bars.some((w) => w.startsWith('75')) && resource.bars.some((w) => w.startsWith('40')), resource.bars.join(', '));
   check('remote load average displayed', resource.head.includes('负载 0.50 · 0.40 · 0.30'), resource.head);
+  check(
+    'remote poll samples df/load only on the slow cadence',
+    execCommands.length >= 2 && execCommands[0].includes('df -Pk /') && execCommands[0].includes('/proc/loadavg') && !execCommands[1].includes('df -Pk /'),
+    JSON.stringify(execCommands.slice(0, 3).map((c) => (c.includes('df -Pk /') ? 'slow' : 'fast')))
+  );
   const nestedButtons = await page.locator('.session-workspace.active .sp-subsection button').count();
   check('resource sub-items have no separate collapse controls', nestedButtons === 0, `${nestedButtons} buttons`);
   await page.screenshot({ path: path.join(art, 'monitor-session.png') });

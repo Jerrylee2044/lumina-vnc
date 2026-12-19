@@ -6,10 +6,13 @@ const { Client } = require('ssh2');
 const { friendlySshError } = require('./ssh-forward.cjs');
 
 const POLL_INTERVAL_MS = 2000;
+const SLOW_POLL_EVERY = 5;
 const COMMAND_TIMEOUT_MS = 6000;
 
-const METRICS_COMMAND =
-  "LC_ALL=C sh -c 'head -n 1 /proc/stat; grep -E \"^(MemTotal|MemFree|MemAvailable|Buffers|Cached):\" /proc/meminfo; df -Pk /; cat /proc/loadavg'";
+function buildMetricsCommand(includeSlow) {
+  const slow = includeSlow ? '; df -Pk /; cat /proc/loadavg' : '';
+  return `LC_ALL=C sh -c 'head -n 1 /proc/stat; grep -E "^(MemTotal|MemFree|MemAvailable|Buffers|Cached):" /proc/meminfo${slow}'`;
+}
 
 function expandHome(filePath) {
   const value = String(filePath || '').trim();
@@ -180,6 +183,10 @@ class RemoteMonitorManager {
       inflight: false,
       prevCpu: null,
       lastError: '',
+      pollCount: 0,
+      lastDiskTotal: 0,
+      lastDiskUsed: 0,
+      lastLoad: null,
     };
     this.sessions.set(id, session);
 
@@ -207,7 +214,9 @@ class RemoteMonitorManager {
         if (finished) return;
         done();
       }, COMMAND_TIMEOUT_MS);
-      client.exec(METRICS_COMMAND, (err, stream) => {
+      const includeSlow = session.pollCount % SLOW_POLL_EVERY === 0;
+      session.pollCount += 1;
+      client.exec(buildMetricsCommand(includeSlow), (err, stream) => {
         if (err) {
           clearTimeout(timeout);
           done();
@@ -238,7 +247,13 @@ class RemoteMonitorManager {
             }
             cpuPercent = Math.max(0, Math.min(100, cpuPercent));
             const memPercent = percentOf(parsed.memUsed, parsed.memTotal);
-            const diskPercent = percentOf(parsed.diskUsed, parsed.diskTotal);
+            if (parsed.diskTotal > 0) {
+              session.lastDiskTotal = parsed.diskTotal;
+              session.lastDiskUsed = parsed.diskUsed;
+            }
+            if (parsed.load) session.lastLoad = parsed.load;
+            const diskPercent = percentOf(session.lastDiskUsed, session.lastDiskTotal);
+            const load = session.lastLoad;
             session.lastError = '';
             this.emit('monitor:stats', {
               monitorId: id,
@@ -249,12 +264,12 @@ class RemoteMonitorManager {
               memTotal: parsed.memTotal,
               memUsed: parsed.memUsed,
               memPercent: Math.round(memPercent * 10) / 10,
-              diskTotal: parsed.diskTotal,
-              diskUsed: parsed.diskUsed,
+              diskTotal: session.lastDiskTotal,
+              diskUsed: session.lastDiskUsed,
               diskPercent: Math.round(diskPercent * 10) / 10,
-              load1: parsed.load ? parsed.load.load1 : null,
-              load5: parsed.load ? parsed.load.load5 : null,
-              load15: parsed.load ? parsed.load.load15 : null,
+              load1: load ? load.load1 : null,
+              load5: load ? load.load5 : null,
+              load15: load ? load.load15 : null,
             });
           } catch (parseErr) {
             emitError(`解析远程资源数据失败：${parseErr.message || '未知错误'}`);

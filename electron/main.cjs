@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, dialog, clipboard, shell, Menu } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 const { Store } = require('./store.cjs');
 const { ProxyManager } = require('./proxy.cjs');
 const { SshTunnelManager } = require('./ssh.cjs');
@@ -45,6 +46,7 @@ let demoServer = null;
 let pendingQuickTarget = null;
 const proxyTunnels = new Map();
 const proxyForwards = new Map();
+const recordingSessions = new Map();
 
 const isDev = !app.isPackaged;
 const devServerUrl = process.env.VITE_DEV_SERVER_URL || '';
@@ -252,6 +254,82 @@ function registerIpc() {
     return { saved: true, path: result.filePath };
   });
 
+  register('recording:start', async () => {
+    const dir = path.join(app.getPath('temp'), 'lumina-vnc-recordings');
+    fs.mkdirSync(dir, { recursive: true });
+    const token = crypto.randomUUID();
+    const filePath = path.join(dir, `${token}.webm`);
+    const stream = fs.createWriteStream(filePath);
+    const rec = { filePath, stream, error: null, queue: Promise.resolve() };
+    stream.on('error', (err) => {
+      rec.error = err;
+    });
+    recordingSessions.set(token, rec);
+    return { token };
+  });
+
+  register('recording:append', async (_event, token, bytes) => {
+    const rec = recordingSessions.get(String(token || ''));
+    if (!rec) throw new Error('录制会话不存在或已结束');
+    const buffer = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes || []);
+    rec.queue = rec.queue.then(
+      () =>
+        new Promise((resolve, reject) => {
+          if (rec.error) return reject(rec.error);
+          if (rec.stream.destroyed || rec.stream.writableEnded) return reject(new Error('录制临时文件已关闭'));
+          if (rec.stream.write(buffer)) resolve();
+          else rec.stream.once('drain', resolve);
+        })
+    );
+    await rec.queue;
+    return { ok: true };
+  });
+
+  register('recording:finish', async (event, { token, suggestedName } = {}) => {
+    const rec = recordingSessions.get(String(token || ''));
+    if (!rec) throw new Error('录制会话不存在或已结束');
+    recordingSessions.delete(String(token));
+    await rec.queue.catch(() => {});
+    await new Promise((resolve) => {
+      if (rec.stream.writableEnded || rec.stream.destroyed) return resolve();
+      rec.stream.end(resolve);
+    });
+    if (rec.error) {
+      try { fs.unlinkSync(rec.filePath); } catch {}
+      throw new Error(`写入录制临时文件失败：${rec.error.message}`);
+    }
+    const safeName = String(suggestedName || 'lumina-recording.webm').replace(/[\\/:*?"<>|]/g, '_');
+    const result = await dialog.showSaveDialog(getWindow(event), {
+      title: '保存会话录像',
+      defaultPath: path.join(app.getPath('videos'), safeName),
+      filters: [{ name: 'WebM 视频', extensions: ['webm'] }],
+    });
+    if (result.canceled || !result.filePath) {
+      try { fs.unlinkSync(rec.filePath); } catch {}
+      return { saved: false };
+    }
+    try {
+      await fs.promises.copyFile(rec.filePath, result.filePath);
+    } finally {
+      try { fs.unlinkSync(rec.filePath); } catch {}
+    }
+    return { saved: true, path: result.filePath };
+  });
+
+  register('recording:cancel', async (_event, token) => {
+    const rec = recordingSessions.get(String(token || ''));
+    if (!rec) return { canceled: false };
+    recordingSessions.delete(String(token));
+    await rec.queue.catch(() => {});
+    try {
+      rec.stream.destroy();
+    } catch {}
+    try {
+      fs.unlinkSync(rec.filePath);
+    } catch {}
+    return { canceled: true };
+  });
+
   register('vnc:open', async (_event, options = {}) => {
     let targetHost = String(options.host || '').trim();
     let targetPort = Number.parseInt(options.port, 10) || 5900;
@@ -448,6 +526,15 @@ app.on('before-quit', () => {
   try {
     sftpManager?.closeAll();
   } catch {}
+  for (const rec of recordingSessions.values()) {
+    try {
+      rec.stream.destroy();
+    } catch {}
+    try {
+      fs.unlinkSync(rec.filePath);
+    } catch {}
+  }
+  recordingSessions.clear();
   try {
     demoServer?.close();
   } catch {}

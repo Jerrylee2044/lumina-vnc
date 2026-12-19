@@ -362,6 +362,10 @@ export interface LuminaApi {
   files: {
     savePng: (dataUrl: string, suggestedName: string) => Promise<{ saved: boolean; path?: string }>;
     saveVideo: (bytes: Uint8Array, suggestedName: string) => Promise<{ saved: boolean; path?: string }>;
+    startRecording: () => Promise<{ token: string }>;
+    appendRecording: (token: string, bytes: Uint8Array) => Promise<{ ok: boolean }>;
+    finishRecording: (token: string, suggestedName: string) => Promise<{ saved: boolean; path?: string }>;
+    cancelRecording: (token: string) => Promise<{ canceled: boolean }>;
   };
   provision: {
     run: (options: ProvisionOptions) => Promise<ProvisionResult>;

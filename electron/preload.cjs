@@ -73,6 +73,10 @@ const api = {
   files: {
     savePng: (dataUrl, suggestedName) => ipcRenderer.invoke('files:save-png', { dataUrl, suggestedName }),
     saveVideo: (bytes, suggestedName) => ipcRenderer.invoke('files:save-video', { bytes, suggestedName }),
+    startRecording: () => ipcRenderer.invoke('recording:start'),
+    appendRecording: (token, bytes) => ipcRenderer.invoke('recording:append', token, bytes),
+    finishRecording: (token, suggestedName) => ipcRenderer.invoke('recording:finish', { token, suggestedName }),
+    cancelRecording: (token) => ipcRenderer.invoke('recording:cancel', token),
   },
   provision: {
     run: (options) => ipcRenderer.invoke('provision:run', options),
