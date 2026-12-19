@@ -2,37 +2,80 @@
 
 > 远程桌面，优雅而至。
 
-Lumina VNC 是一款基于 **Electron + React + noVNC** 的现代 VNC 远程桌面客户端。它把 CLI 工具的强大能力装进了一个精致、顺手的桌面应用：多标签会话、X509Plain/TLS、SSH 隧道、灵活缩放与画质控制、剪贴板同步、全分辨率截图、WebM 会话录制、命令面板与主题系统，一应俱全。
+![License](https://img.shields.io/badge/license-MIT-blue.svg)
+![Platform](https://img.shields.io/badge/platform-Linux%20x64-2f6f9f.svg)
+![Electron](https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white)
+![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white)
+![noVNC](https://img.shields.io/badge/noVNC-1.7-6c63ff.svg)
+![Version](https://img.shields.io/badge/version-1.0.0-8b7bff.svg)
+
+Lumina VNC 是一款基于 **Electron + React + noVNC** 的现代 VNC 远程桌面客户端。它把命令行工具的强大能力装进一个精致、顺手的桌面应用：多标签会话、X509Plain/TLS、SSH 隧道、一键初始化远程桌面、远程资源监控、灵活缩放与画质控制、剪贴板同步、全分辨率截图、WebM 会话录制、命令面板与主题系统。
 
 ![Lumina VNC 工作台](docs/screenshots/home.png)
 
-## 功能亮点
+## 目录
 
-- **连接管理**：保存连接、分组、标签、收藏、备注、搜索筛选；支持 JSON 配置导入导出（不包含密码）。
-- **多标签会话**：同时连接多台主机，后台标签保持连接；支持断线自动重连与手动重连。
+- [功能特性](#功能特性)
+- [界面预览](#界面预览)
+- [技术栈](#技术栈)
+- [架构说明](#架构说明)
+- [安装与启动](#安装与启动)
+- [快速上手](#快速上手)
+- [连接方式详解](#连接方式详解)
+- [远程资源监控](#远程资源监控)
+- [会话内操作与快捷键](#会话内操作与快捷键)
+- [数据与安全](#数据与安全)
+- [常见问题与排查](#常见问题与排查)
+- [已知限制](#已知限制)
+- [开发与测试](#开发与测试)
+- [项目结构](#项目结构)
+- [贡献与反馈](#贡献与反馈)
+- [许可证与第三方声明](#许可证与第三方声明)
+
+## 功能特性
+
+### 连接与协议
+
+- **连接管理**：保存连接、分组、标签、收藏、备注、自定义配色、搜索筛选；支持 JSON 配置导入导出（不包含密码）。
+- **多标签会话**：同时连接多台主机，后台标签保持连接；支持断线自动重连（次数可配置）与手动重连。
 - **完整 VNC 协议能力**：基于 noVNC 1.7，支持 Raw、CopyRect、RRE、Hextile、Zlib、Tight、TightPNG、ZRLE、JPEG 等编码，以及 DesktopSize / ExtendedDesktopSize、本地光标、QEMU 扩展键、XVP、Extended Clipboard 等扩展。
 - **X509Plain（TLS + 用户名密码）**：针对 TigerVNC 的 X509Plain 安全类型，主进程代理完成 VeNCrypt 协商、SNI、X509 CA 证书链校验与 TLS 卸载，再透明桥接给 noVNC。
-- **SSH 隧道**：支持 OpenSSH 密钥、ssh-agent 或应用内 `ssh2` 账号密码认证（无需在系统里配置 ssh）；隧道失败时给出明确错误信息。
-- **一键初始化远程桌面**：输入 SSH 主机、端口、账号与密码，向导自动登录远程主机，检测系统与依赖，安装并配置 TigerVNC 与桌面环境，生成随机 VNC 密码，开启 systemd 开机自启，将连接与凭据保存到本地并可直接通过 SSH 隧道连接。
+- **SSH 隧道**：支持 OpenSSH 密钥、ssh-agent，或应用内 `ssh2` 账号密码认证（无需预先配置公钥）；隧道失败时给出明确错误信息。
+- **一键初始化远程桌面**：输入 SSH 主机、端口、账号与密码，向导自动登录远程主机，检测系统与依赖，安装并配置 TigerVNC 与桌面环境，生成随机 8 位 VNC 密码，配置 systemd 开机自启，将连接与凭据保存到本地并可直接通过 SSH 隧道连接。
+
+### 画面与交互
+
 - **画面适配**：适应窗口 / 1:1 原始比例 / 远程自适应分辨率 / 自定义缩放（25%–400%）；超出画面可滚动查看。
 - **画质与压缩**：0–9 级画质、0–9 级压缩，内置“流畅 / 均衡 / 高清”预设，调节立即生效。
 - **剪贴板**：自动把远程复制文本同步到本机（可关闭），一键发送本机剪贴板到远程，保留会话剪贴板历史。
 - **截图与录制**：任意时刻保存完整分辨率 PNG 截图；把当前会话录制为 WebM（VP9/VP8）视频，即使画面静止也能连续录制。
-- **特殊按键与输入**：一键发送 Ctrl+Alt+Del、Alt+Tab、Alt+F4、Super、Print Screen 等；仅查看模式禁止键鼠输入；支持共享会话。
+- **特殊按键与输入**：一键发送 Ctrl+Alt+Del、Alt+Tab、Alt+F4、Super、Print Screen、Backspace 等；仅查看模式禁止键鼠输入；支持共享会话。
+- **不遮挡画面**：缩放、适配模式与实时状态（TLS、上下行速率、连接时长、录制状态）全部集中在顶部工具栏中，位于“适应 / 1:1 / 自适应”切换的左侧，画面区域不叠加任何悬浮控件；窄窗口时状态芯片自动收起，信息仍可在右侧面板查看。
+
+### 信息面板与诊断
+
+- **可自定义侧边面板**：右侧“连接信息 / 远程资源 / 发送特殊按键 / 剪贴板 / 操作提示”每个一级分区均可独立收起或展开；连接后默认展开“连接信息”和“远程资源”，“发送特殊按键 / 剪贴板 / 操作提示”默认收起，折叠状态自动保存。
+- **远程资源层级**：“远程资源”作为一级目录，可整体收起/展开；其下包含“实时流量 / CPU / 内存 / 硬盘”二级项。实时流量显示下行/上行速率、最近 48 秒曲线与累计流量。
+- **远程资源监控**：通过只读 SSH 会话每 2 秒采集远端 CPU、内存、根分区磁盘占用与平均负载，带进度条与高占用高亮；可复用 SSH 隧道配置或单独配置监控 SSH 账号。
 - **实时信息面板**：连接信息、TLS 套件、分辨率、协议版本、实时上下行速率、流量曲线、累计流量与连接时长。
-- **可自定义侧边面板**：右侧“连接信息 / 远程资源 / 发送特殊按键 / 剪贴板 / 操作提示”每个一级分区均可独立收起或展开；连接后默认展开“连接信息”和“远程资源”，“发送特殊按键 / 剪贴板 / 操作提示”默认收起；“远程资源”作为一级目录，下含“实时流量 / CPU / 内存 / 硬盘”二级目录，折叠“远程资源”即可统一收起，折叠状态自动保存。
-- **远程资源监控**：在右侧“实时流量”下方通过只读 SSH 会话每 2 秒采集远端 CPU、内存、根分区磁盘占用与平均负载，带进度条和高占用提示；可复用 SSH 隧道配置或单独配置监控 SSH 账号。
-- **不遮挡画面**：缩放、适配模式与实时状态（TLS、上下行速率、连接时长、录制状态）全部集中在顶部工具栏中，位于“适应 / 1:1 / 自适应”切换的左侧，画面区域不再叠加任何悬浮控件；窄窗口时状态芯片自动收起，信息仍可在右侧面板查看。
+
+### 界面与效率
+
 - **现代界面**：深色 / 浅色 / 跟随系统三种主题，5 种强调色，毛玻璃面板、流畅动效、响应式布局；全屏模式沉浸显示，工具栏自动隐藏。
-- **效率工具**：命令面板（Ctrl+K）、快捷键速查、快速连接（支持 `host:port`、`user@host`、`host:display`）、命令行传入目标、内置演示桌面。
-- **演示桌面入口**：侧栏左下角的“体验演示桌面”卡片可一键关闭并记住偏好；关闭后可在“设置 → 交互体验”重新开启或直接打开演示桌面。
+- **命令面板**：`Ctrl+K` 搜索连接、会话与操作（新建连接、初始化远程桌面、切换主题、打开演示桌面等）。
+- **快速连接**：支持 `host:port`、`user@host`、`host:display`，也可通过命令行参数直接传入目标。
+- **演示桌面**：内置本地演示服务，无需服务器即可体验全部功能；侧栏入口可关闭并在“设置 → 交互体验”重新打开或直接启动。
 - **凭据安全**：优先使用系统密钥环（Electron `safeStorage`）加密保存密码；不可用时自动回退为本地基础保护并在界面明确提示。
 
 ## 界面预览
 
-| 会话界面 | 连接配置 |
+| 主界面 | 会话界面 |
 | --- | --- |
-| ![会话界面](docs/screenshots/session.png) | ![新建连接](docs/screenshots/connection.png) |
+| ![主界面](docs/screenshots/home.png) | ![会话界面](docs/screenshots/session.png) |
+
+| 新建连接 | 远程资源监控配置 |
+| --- | --- |
+| ![新建连接](docs/screenshots/connection.png) | ![远程资源监控配置](docs/screenshots/connection-monitor.png) |
 
 | 设置 | 浅色主题 |
 | --- | --- |
@@ -46,18 +89,84 @@ Lumina VNC 是一款基于 **Electron + React + noVNC** 的现代 VNC 远程桌�
 | --- |
 | ![初始化向导](docs/screenshots/provision.png) |
 
+### 远程资源面板（局部）
+
+右侧面板中的“远程资源”一级目录及“实时流量 / CPU / 内存 / 硬盘”二级项：
+
+<p align="center">
+  <img src="docs/screenshots/resources.png" alt="远程资源面板" width="320">
+</p>
+
+## 技术栈
+
+| 层次 | 技术 | 说明 |
+| --- | --- | --- |
+| 桌面容器 | Electron 45 | 主进程使用 CommonJS，渲染进程启用上下文隔离与禁用 Node 集成 |
+| 安全桥接 | `contextBridge` / `preload.cjs` | 只暴露最小 IPC API |
+| 界面框架 | React 19 + TypeScript 5.9 | 单页应用与类型安全状态管理 |
+| 构建工具 | Vite 7 | 生产构建与开发热更新 |
+| 样式体系 | 原生 CSS 设计变量 | 深色/浅色/跟随系统、5 种强调色，无 UI 组件库依赖 |
+| 图标与字体 | lucide-react、Inter、JetBrains Mono | 矢量图标与本地打包字体 |
+| VNC 协议 | noVNC 1.7（`@novnc/novnc`） | RFB 协议协商、画面渲染、键鼠与剪贴板 |
+| 本地代理 | Node.js `net` / `tls` / `crypto` / `stream` + `ws` | `127.0.0.1` 随机端口 WebSocket 代理与流量统计 |
+| X509Plain | 自研 VeNCrypt 桥接 | 协商、SNI、CA 证书链校验、TLS 卸载与认证中转 |
+| SSH 能力 | OpenSSH + `ssh2` | 密钥/agent 隧道、账号密码隧道、初始化部署、资源监控 |
+| 媒体能力 | `MediaRecorder`、Electron `clipboard`、`pngjs` | WebM 录制、剪贴板、PNG 处理 |
+| 本地存储 | JSON + Electron `safeStorage` | 配置、历史与加密凭据 |
+| 打包发布 | electron-builder 26 | `linux-unpacked` 目录与 AppImage |
+| 自动化测试 | Playwright（`playwright-core`）+ 模拟服务 | 驱动真实 Electron 窗口的端到端测试 |
+
+## 架构说明
+
+```mermaid
+flowchart LR
+  subgraph Renderer["渲染进程（React + TypeScript）"]
+    UI["工作台 / 会话界面"]
+    NOVNC["noVNC 1.7 · RFB"]
+  end
+
+  subgraph Bridge["安全桥接"]
+    IPC["preload.cjs · contextBridge"]
+  end
+
+  subgraph Main["主进程（Electron / Node.js）"]
+    PROXY["本地 TCP ↔ WebSocket 代理"]
+    X509["X509Plain / VeNCrypt 桥接"]
+    TUN["SSH 隧道（OpenSSH / ssh2）"]
+    MON["远程资源监控（ssh2）"]
+    PROV["一键初始化 Provisioner"]
+    STORE["Store · safeStorage"]
+  end
+
+  REMOTE["远程 VNC / SSH 主机"]
+
+  UI <--> IPC
+  IPC <--> Main
+  NOVNC --> PROXY
+  PROXY --> X509 --> REMOTE
+  PROXY --> TUN --> REMOTE
+  MON --> REMOTE
+  PROV --> REMOTE
+  STORE --> Main
+```
+
+设计要点：
+
+- **进程隔离**：所有特权操作（文件、网络、SSH、TLS、密钥）都在主进程完成；渲染进程只通过白名单 IPC 调用。
+- **本地回环代理**：noVNC 只连接本机 `127.0.0.1` 随机端口的 WebSocket，不直接接触远端凭据或 TLS 套接字。
+- **X509Plain 桥接**：主进程先与远端完成 VeNCrypt/TLS 协商并校验 CA 证书链，再在本地代理中把内部 Plain 认证透明地转交给 noVNC。
+- **凭据边界**：导出配置永远不包含密码；认证弹窗中只有认证成功后才写入保存凭据。
+- **资源采集隔离**：资源监控使用独立的只读 SSH 执行通道，只读取 `/proc` 与 `df`，不修改远端系统，并在会话断开时释放。
+
 ## 安装与启动
 
-本机已安装到用户目录，可直接使用：
+### 克隆与源码运行
 
-- 命令行：`lumina-vnc`（或 `lumina-vnc 192.168.1.20:5900` 直接发起连接）
-- 应用菜单 / 桌面环境：搜索 **Lumina VNC**
-- 安装位置：`~/.local/opt/lumina-vnc`，启动器：`~/.local/bin/lumina-vnc`
-
-从源码运行：
+环境要求：Linux x64（开发与验证环境为 Linux Mint 22.3 X11）、Node.js 20+（开发使用 Node 24）、npm。
 
 ```bash
-cd /home/jerrylee/日常维护/lumina-vnc
+git clone https://github.com/Jerrylee2044/lumina-vnc.git
+cd lumina-vnc
 npm install
 npm run build
 npm start
@@ -71,12 +180,18 @@ npm run dev
 VITE_DEV_SERVER_URL=http://localhost:5173 npm start
 ```
 
-重新打包并安装到本机：
+### 打包与本地安装
 
 ```bash
 npm run dist:dir          # 生成 release/linux-unpacked
 ./scripts/install-local.sh
 ```
+
+安装后可直接使用：
+
+- 命令行：`lumina-vnc`（或 `lumina-vnc 192.168.1.20:5900` 直接发起连接）
+- 应用菜单 / 桌面环境：搜索 **Lumina VNC**
+- 安装位置：`~/.local/opt/lumina-vnc`，启动器：`~/.local/bin/lumina-vnc`
 
 卸载（保留用户配置）：
 
@@ -84,7 +199,7 @@ npm run dist:dir          # 生成 release/linux-unpacked
 ./scripts/uninstall-local.sh
 ```
 
-> 打包便携版 AppImage：`npm run dist`，产物位于 `release/Lumina-VNC-1.0.0-x86_64.AppImage`（需要网络下载 electron-builder 的打包工具；当前未生成 `.deb`，推荐使用 `dist:dir` + `install-local.sh` 的本地安装方式）。
+> 打包便携版 AppImage：`npm run dist`，产物位于 `release/Lumina-VNC-1.0.0-x86_64.AppImage`（需要网络下载 electron-builder 的打包工具；当前推荐使用 `dist:dir` + `install-local.sh` 的本地安装方式）。
 
 ## 快速上手
 
@@ -94,6 +209,8 @@ npm run dist:dir          # 生成 release/linux-unpacked
 3. **保存密码**：勾选保存后，密码通过系统密钥环加密写入本地配置；再次连接会自动登录。
 4. **认证提示**：如果连接时远程请求凭据，会话内会弹出认证面板；勾选“加密保存凭据到此连接”后，只有认证成功才会真正保存。
 5. **体验演示**：点击侧栏底部的“体验演示桌面”，无需任何服务器即可查看画面、缩放、截图、录制和剪贴板流程。
+
+## 连接方式详解
 
 ### 连接 TigerVNC X509Plain 服务器
 
@@ -110,7 +227,7 @@ npm run dist:dir          # 生成 release/linux-unpacked
 实现说明：
 
 - 主进程通过 VeNCrypt 0.2 协商 X509Plain，携带 SNI 完成 TLS 握手，并校验服务器证书链（与 TigerVNC 的 `-X509CA` 行为一致：验证 CA 链，不校验主机名），然后在本地 WebSocket 代理中把内部 Plain 认证透明地交给 noVNC。
-- 证书校验支持三种信任形式：① CA 文件就是自签服务器证书（如 `CN=consoleser` 的叶证书，`CA:FALSE`）；② 服务器证书由 CA 文件中的 CA 直接签发；③ 服务器证书经中间证书链到 CA 文件中的根证书。校验同时检查证书有效期。
+- 证书校验支持三种信任形式：① CA 文件就是自签服务器证书（如叶证书 `CA:FALSE`）；② 服务器证书由 CA 文件中的 CA 直接签发；③ 服务器证书经中间证书链到 CA 文件中的根证书。校验同时检查证书有效期。
 - 兼容 TigerVNC 在 X509Plain 子类型选择后发送的单字节 `0x01` 确认。
 - 会话信息面板会显示协商结果（例如 `RFB 3.8 · TLS 1.3`、加密套件与证书 CN）。
 - “测试连接”在 X509Plain 模式下会完成一次 TLS 握手验证 CA（不提交凭据）。注意：TigerVNC 服务器在多次安全失败后会临时返回 `Too many security failures`，如遇此提示请稍候几分钟再试，期间不要反复点击测试。
@@ -140,15 +257,36 @@ npm run dist:dir          # 生成 release/linux-unpacked
 - VNC 密码随机生成并以加密形式保存到本地连接配置，明文仅在完成页供复制；
 - 有 systemd 时服务设为 `enabled`，重启后自动恢复。
 
-## 会话内操作
+## 远程资源监控
+
+连接后右侧“远程资源”面板通过只读 SSH 连接每 2 秒采样一次远端主机状态：
+
+| 指标 | 数据来源 | 显示 |
+| --- | --- | --- |
+| CPU 使用率 | `/proc/stat` 前后两次采样差值 | 百分比 + 进度条，≥85% 高亮提醒 |
+| 内存 | `/proc/meminfo`（MemTotal / MemAvailable） | 百分比、已用 / 总量 + 进度条 |
+| 根分区磁盘 | `df -Pk /` | 百分比、已用 / 总量 + 进度条 |
+| 平均负载 | `/proc/loadavg` | 1 / 5 / 15 分钟负载，显示在“远程资源”标题右侧 |
+
+配置方式（二选一）：
+
+1. **复用 SSH 隧道**：连接的“SSH 隧道”已启用时，资源监控会自动复用该 SSH 连接与凭据，无需额外配置。
+2. **独立监控账号**：在连接编辑器“远程资源监控”区域打开“使用独立 SSH 监控配置”，填写监控 SSH 主机、端口、用户名与认证方式（密钥 / ssh-agent 或账号密码）。
+
+说明：
+
+- 监控 SSH 密码保存于 `monitorPasswordEnc`，与 VNC 密码、SSH 隧道密码一样加密保存在本地，导出配置不包含。
+- 未配置 SSH 的直连连接在面板中会提示“未配置远程资源监控”，可点击“配置监控”直接打开连接编辑器。
+- 快速连接（未保存为连接）与演示桌面不会采集远程资源。
+- 右侧“远程资源”一级目录可整体收起/展开；折叠后仍保留标题，展开后显示实时流量与 CPU / 内存 / 硬盘明细。默认连接后“连接信息”与“远程资源”展开，其余分区默认收起。
+
+## 会话内操作与快捷键
 
 - 点击远程画面即可聚焦键盘；之后普通按键与 Ctrl 组合键会发送给远程主机（包括 Ctrl+Alt+Del，noVNC 会直接处理）。
 - 顶部工具栏提供：缩放模式、缩放比例、画质与压缩、发送剪贴板、保存截图、录制、仅查看、全屏、信息面板、断开连接。
-- 右侧信息面板提供：连接详情；远程资源（一级目录，可整体收起/展开；内含实时流量与曲线、CPU / 内存 / 硬盘占用与负载二级项，主机指标需配置 SSH 监控）；特殊按键（Ctrl+Alt+Del / Alt+Tab / Alt+F4 / Super / Esc / Print Screen / Backspace）；剪贴板历史；保存为常用连接（快速连接会话）。
+- 右侧信息面板提供：连接详情；远程资源（一级目录，含实时流量、CPU、内存、硬盘）；特殊按键（Ctrl+Alt+Del / Alt+Tab / Alt+F4 / Super / Esc / Print Screen / Backspace）；剪贴板历史；保存为常用连接（快速连接会话）。
 - 全屏模式下标题栏、侧栏、标签栏与信息面板隐藏；移动鼠标或点击屏幕会显示悬浮工具栏，2.8 秒无操作后自动隐藏。
 - 关闭已连接的标签页会先弹出确认（可在设置中关闭确认）。
-
-## 快捷键
 
 | 快捷键 | 作用 |
 | --- | --- |
@@ -179,13 +317,34 @@ npm run dist:dir          # 生成 release/linux-unpacked
   - 认证弹窗中只有认证成功后才写入保存的凭据，失败或取消不会覆盖旧密码。
 - VNC 流量只经过 `127.0.0.1` 上随机端口与随机路径的本地 WebSocket 代理，不监听局域网地址。
 - 所有渲染层能力通过 `contextBridge` 暴露的最小 IPC 接口访问，渲染进程禁用 Node.js 集成并启用上下文隔离。
+- 资源监控只执行读取 `/proc/stat`、`/proc/meminfo`、`df -Pk /` 与 `/proc/loadavg` 的只读命令，不会修改远端系统。
+
+## 常见问题与排查
+
+**Q：连接 X509Plain 服务器提示“无法读取 CA 证书文件”或证书校验失败？**
+A：确认 CA 证书路径为本机可读的 PEM 绝对路径；证书需在有效期内，并且属于服务器证书的信任链（自签叶证书、直接签发 CA 或中间证书链均可）。证书校验比主机名校验更宽松（与 TigerVNC `-X509CA` 一致）。
+
+**Q：连接提示 `Too many security failures`？**
+A：TigerVNC 在多次安全失败后会临时拒绝连接，请等待几分钟再试，期间不要反复点击“测试连接”或反复重试。
+
+**Q：右侧没有实时流量或远程资源数据？**
+A：实时流量依赖本地代理事件，所有会话都应显示；远程资源需要该连接配置 SSH 监控（启用 SSH 隧道会自动复用，或在连接编辑器中开启“使用独立 SSH 监控配置”）。若监控报错，可点击“配置监控”检查 SSH 主机、端口、账号与认证方式。
+
+**Q：一键初始化失败？**
+A：确认 SSH 账号可正常登录，且具备 root 或可用的 sudo 权限；APT（Debian/Ubuntu）完整支持，dnf/yum 为尽力支持。初始化日志区会显示具体失败步骤与原因。
+
+**Q：使用一段时间后感觉卡顿？**
+A：先查看右侧“远程资源”：若远端 CPU 持续接近 100% 或负载很高，说明远端编译/任务占满资源；若远端资源正常但本地卡顿，可检查网络延迟、标签页数量、是否长时间录制，以及截图/录像文件是否占满磁盘。建议避免同时开启过多高分辨率会话，并避免超长时间连续录屏。
+
+**Q：忘记密码或需要迁移到另一台机器？**
+A：通过“设置 → 数据与安全 → 导出配置”导出连接与设置（不包含密码），在新机器导入后重新输入密码即可。
 
 ## 已知限制
 
 - 这是一个 VNC **客户端**（RFB 协议），不提供 VNC 服务端功能。
 - VNC/noVNC 协议本身不提供文件传输或音频通道，因此客户端不包含这两项能力；如需文件传输可在远程会话内使用远程主机上的工具。
 - 剪贴板：远程 → 本机自动同步文本；本机 → 远程依赖 `ClientCutText`。若服务器不支持 Extended Clipboard，标准 RFB 剪贴板为 Latin-1，中文等非 Latin-1 字符在部分服务器上可能无法正确传输（noVNC 的原生行为）。
-- 录制使用浏览器 `MediaRecorder` 生成 WebM（优先 VP9，其次 VP8）；无损/MP4 录制暂不支持。
+- 录制使用浏览器 `MediaRecorder` 生成 WebM（优先 VP9，其次 VP8）；无损/MP4 录制暂不支持。录制数据在保存前会暂存在内存中，不建议超长时间连续录制。
 - X509Plain 桥接当前面向 TigerVNC 的 `X509Plain` 子类型（TLS + 用户名密码，子类型号 262/263），不覆盖 X509Vnc 等其他 TLS 子类型。
 - 命令行/桌面启动器传入的 `vnc://host:port` 形式作为快速连接目标处理；`x-scheme-handler/vnc` 已写入桌面文件，是否生效取决于桌面环境的 MIME 关联设置。
 - 一键初始化需要远端账号具有 root 或免密/可提权的 sudo 权限；包管理完整支持 APT（Debian/Ubuntu 系），dnf/yum 为尽力支持。
@@ -215,18 +374,18 @@ npm run mock-vnc -- --port 5901 --auth vnc --fail-first
 >
 > 端到端测试通过 Playwright 驱动真实 Electron 窗口与 noVNC 渲染，需要图形显示环境（测试会以可见窗口运行以便准确截图与计时；可通过 `DISPLAY=:0` 指定显示器）。测试产生的文件写入 `test-artifacts/`（已加入 `.gitignore`）。
 
-内置模拟 RFB 服务位于 `electron/demo-server.cjs`，模拟 X509Plain TLS 服务器位于 `scripts/mock-x509-server.cjs`：
+内置模拟服务：
 
-- `DemoVncServer` 同时提供应用内“演示桌面”与测试用模拟服务器，支持 None 认证、VNC 密码认证（`auth: 'vnc'`）以及“首次认证失败”模式（`failFirstAuth: true`）；
-- 支持像素格式协商、Raw 编码整帧更新、光标伪编码（-239）、PointerEvent / KeyEvent / ClientCutText 记录，便于断言真实协议交互；
+- `electron/demo-server.cjs` 提供应用内“演示桌面”与测试用模拟 RFB 服务器，支持 None 认证、VNC 密码认证（`auth: 'vnc'`）以及“首次认证失败”模式（`failFirstAuth: true`）；支持像素格式协商、Raw 编码整帧更新、光标伪编码（-239）、PointerEvent / KeyEvent / ClientCutText 记录，便于断言真实协议交互。
 - `scripts/mock-x509-server.cjs` 在内存中生成自签 ECDSA 证书（`CA:FALSE`，SAN `consoleser/localhost`），要求 SNI=`localhost`，完整模拟 VeNCrypt 协商、TLS 升级、Plain 认证与拒绝错误密码，可用于离线验证 X509Plain 桥接。
+- `scripts/e2e-monitor.cjs` 使用 `ssh2` Server 模拟 SSH 监控目标，验证资源采集、加密存储、面板层级与折叠状态。
 
 ## 项目结构
 
-```
+```text
 lumina-vnc/
 ├── electron/
-│   ├── main.cjs               # 主进程：窗口、IPC、单实例、CLI 参数
+│   ├── main.cjs               # 主进程：窗口、IPC、单实例、CLI 参数、异常保护
 │   ├── preload.cjs            # contextBridge 安全 API
 │   ├── store.cjs              # 连接/设置/历史存储与凭据加密、导入导出
 │   ├── proxy.cjs              # TCP ↔ WebSocket 本地代理 + 流量统计
@@ -247,9 +406,26 @@ lumina-vnc/
 ├── scripts/                   # 构建资源、测试、安装/卸载、模拟服务
 ├── docs/screenshots/          # README 截图
 ├── build/icon.png             # 应用图标
+├── LICENSE                    # MIT 许可证
+├── THIRD-PARTY-NOTICES.md     # 第三方组件许可声明
 └── release/linux-unpacked/    # 打包产物（npm run dist:dir）
 ```
 
-## 许可证
+## 贡献与反馈
 
-MIT
+- 欢迎提交 Issue 描述问题、复现步骤、环境信息（发行版、Electron/Node 版本、连接类型与 VNC 服务器类型）。
+- 提交 Pull Request 前请确保 `npm run build` 与相关端到端测试通过。
+- 请不要在 Issue、日志或截图中泄露真实主机地址、账号、密码、CA 私钥或 VNC 密码。
+
+## 许可证与第三方声明
+
+本项目基于 [MIT License](LICENSE) 开源。
+
+使用的第三方组件及其许可证（详见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)）：
+
+- Electron、React、React DOM、ws、pngjs、ssh2、Vite、electron-builder：MIT
+- noVNC：MPL-2.0
+- lucide-react：ISC
+- Inter、JetBrains Mono 字体：OFL-1.1
+- TypeScript、Playwright：Apache-2.0
+- @resvg/resvg-js：MPL-2.0（仅开发构建使用）
