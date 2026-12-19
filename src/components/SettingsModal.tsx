@@ -13,6 +13,7 @@ import {
   Settings2,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   Trash2,
   Upload,
@@ -30,6 +31,7 @@ interface SettingsModalProps {
   onImport: () => void;
   onExport: () => void;
   onClearHistory: () => void;
+  onDemo: () => void;
   onNotify: (message: string, kind?: 'info' | 'success' | 'error') => void;
 }
 
@@ -57,6 +59,7 @@ export function SettingsModal({
   onImport,
   onExport,
   onClearHistory,
+  onDemo,
   onNotify,
 }: SettingsModalProps) {
   const [tab, setTab] = useState<SettingsTab>('appearance');
@@ -352,7 +355,29 @@ export function SettingsModal({
                   title="在工作台显示最近会话"
                   desc="在主页右侧展示最近的连接历史与时长。"
                 />
+                <Switch
+                  checked={settings.showDemoCard}
+                  onChange={(v) => onSave({ showDemoCard: v })}
+                  title="在侧栏显示演示桌面入口"
+                  desc="关闭侧栏左下角的“体验演示桌面”卡片；随时可从这里重新打开。"
+                />
               </div>
+              <div className="settings-section-title">演示桌面</div>
+              <button
+                className="data-action-card"
+                onClick={() => {
+                  onClose();
+                  onDemo();
+                }}
+              >
+                <span className="data-action-icon grad-aurora">
+                  <Sparkles size={17} />
+                </span>
+                <span>
+                  <strong>打开演示桌面</strong>
+                  <em>无需服务器，立即体验画面缩放、截图、录制与剪贴板等全部功能</em>
+                </span>
+              </button>
               <div className="settings-tip-card">
                 <strong>剪贴板使用小贴士</strong>
                 <p>

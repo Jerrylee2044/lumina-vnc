@@ -205,6 +205,26 @@ const check = (name, cond, extra = '') => {
   check('unreachable host shows error overlay', errText.includes('无法连接') || errText.includes('拒绝'), errText.slice(0, 80).replace(/\n/g, ' '));
   await page.screenshot({ path: path.join(art, 'error-overlay.png') });
 
+  // Dismiss sidebar demo card, then reopen from settings
+  await page.locator('.sidebar-demo-dismiss').click();
+  await page.waitForTimeout(300);
+  const hiddenByDismiss = await page.locator('.sidebar-demo-card').count();
+  const savedSettings = await page.evaluate(() => window.lumina.settings.get());
+  check('sidebar demo card dismisses and persists', hiddenByDismiss === 0 && savedSettings.showDemoCard === false, `cards=${hiddenByDismiss} showDemoCard=${savedSettings.showDemoCard}`);
+  await page.locator('.sidebar-footer-btn', { hasText: '设置' }).click();
+  await page.waitForSelector('.settings-modal', { timeout: 3000 });
+  await page.locator('.settings-nav-item', { hasText: '交互体验' }).click();
+  await page.locator('.settings-content .switch-row', { hasText: '在侧栏显示演示桌面入口' }).locator('.switch').click();
+  await page.waitForTimeout(250);
+  const restoredCard = await page.locator('.sidebar-demo-card').count();
+  check('demo card can be re-enabled in settings', restoredCard === 1, `cards=${restoredCard}`);
+  await page.locator('.settings-content .data-action-card', { hasText: '打开演示桌面' }).click();
+  await page.waitForFunction(() => {
+    const tab = document.querySelector('.tab.active');
+    return tab && tab.textContent.includes('演示');
+  }, null, { timeout: 5000 });
+  check('demo desktop can be opened from settings', true);
+
   check('no console/page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
 
   await app.close();

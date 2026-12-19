@@ -550,16 +550,43 @@
   border-top: 1px solid var(--hairline);
 }
 
+.sidebar-demo-wrap {
+  position: relative;
+}
+
 .sidebar-demo-card {
   display: flex;
   align-items: center;
   gap: 9px;
-  padding: 9px 10px;
+  width: 100%;
+  padding: 9px 30px 9px 10px;
   border-radius: 12px;
   background: linear-gradient(135deg, var(--accent-soft), transparent 80%);
   border: 1px solid var(--accent-border);
   text-align: left;
   transition: transform 0.18s var(--ease), border-color 0.18s, background 0.18s;
+}
+
+.sidebar-demo-dismiss {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  background: transparent;
+  opacity: 0.65;
+  transition: opacity 0.15s, color 0.15s, background 0.15s;
+}
+
+.sidebar-demo-dismiss:hover {
+  opacity: 1;
+  color: var(--text);
+  background: var(--surface-hover);
 }
 
 .sidebar-demo-card:hover {

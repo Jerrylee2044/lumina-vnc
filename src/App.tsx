@@ -779,6 +779,7 @@ export default function App() {
           onProvision={() => setModal({ type: 'provision' })}
           onOpenSettings={() => setModal({ type: 'settings' })}
           onDemo={handleDemo}
+          onDismissDemo={() => handleSaveSettings({ showDemoCard: false })}
           settings={settings}
           onThemeToggle={handleThemeToggle}
           activeConnectionIds={activeConnectionIds}
@@ -930,6 +931,7 @@ export default function App() {
           onImport={handleImport}
           onExport={handleExport}
           onClearHistory={handleClearHistory}
+          onDemo={handleDemo}
           onNotify={(message, kind) => toast.push(message, kind || 'info')}
         />
       )}

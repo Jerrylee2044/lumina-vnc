@@ -19,6 +19,7 @@ const DEFAULT_SETTINGS = {
   autoReconnectAttempts: 3,
   confirmCloseTabs: true,
   showRecent: true,
+  showDemoCard: true,
 };
 
 const DEFAULT_SSH = {

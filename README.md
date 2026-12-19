@@ -23,6 +23,7 @@ Lumina VNC 是一款基于 **Electron + React + noVNC** 的现代 VNC 远程桌�
 - **不遮挡画面**：缩放、适配模式与实时状态（TLS、上下行速率、连接时长、录制状态）全部集中在顶部工具栏中，位于“适应 / 1:1 / 自适应”切换的左侧，画面区域不再叠加任何悬浮控件；窄窗口时状态芯片自动收起，信息仍可在右侧面板查看。
 - **现代界面**：深色 / 浅色 / 跟随系统三种主题，5 种强调色，毛玻璃面板、流畅动效、响应式布局；全屏模式沉浸显示，工具栏自动隐藏。
 - **效率工具**：命令面板（Ctrl+K）、快捷键速查、快速连接（支持 `host:port`、`user@host`、`host:display`）、命令行传入目标、内置演示桌面。
+- **演示桌面入口**：侧栏左下角的“体验演示桌面”卡片可一键关闭并记住偏好；关闭后可在“设置 → 交互体验”重新开启或直接打开演示桌面。
 - **凭据安全**：优先使用系统密钥环（Electron `safeStorage`）加密保存密码；不可用时自动回退为本地基础保护并在界面明确提示。
 
 ## 界面预览
@@ -193,13 +194,13 @@ npm run dist:dir          # 生成 release/linux-unpacked
 
 ```bash
 npm run build              # TypeScript 检查 + Vite 生产构建
-npm run test:demo          # 演示流程端到端测试（17 项）
+npm run test:demo          # 演示流程端到端测试（20 项）
 npm run test:full          # 模拟 VNC 服务：认证/输入/多标签/全屏/导入导出（31 项）
 npm run test:reconnect     # 断线自动重连、SSH 错误提示（7 项）
 npm run test:x509          # 本地模拟 X509Plain 服务器：SNI/CA/认证失败重试/探测（15 项）
 npm run test:provision     # 一键初始化远程桌面端到端测试（需要可 SSH 登录的测试目标）
 npm run test:packaged      # 已安装的打包版本冒烟测试（3 项，需先 install-local.sh）
-npm test                   # 前四项串行执行（共 70 项）
+npm test                   # 前四项串行执行（共 73 项）
 npm run mock-vnc -- --port 5901 --auth vnc --fail-first
 ```
 

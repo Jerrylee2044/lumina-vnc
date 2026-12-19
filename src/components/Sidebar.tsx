@@ -34,6 +34,7 @@ interface SidebarProps {
   onProvision: () => void;
   onOpenSettings: () => void;
   onDemo: () => void;
+  onDismissDemo: () => void;
   settings: Settings;
   onThemeToggle: () => void;
   activeConnectionIds: Set<string>;
@@ -55,6 +56,7 @@ export function Sidebar({
   onProvision,
   onOpenSettings,
   onDemo,
+  onDismissDemo,
   settings,
   onThemeToggle,
   activeConnectionIds,
@@ -205,16 +207,28 @@ export function Sidebar({
         </div>
 
         <div className="sidebar-footer">
-          <button className="sidebar-demo-card" onClick={onDemo}>
-            <span className="sidebar-demo-icon">
-              <Sparkles size={15} />
-            </span>
-            <span className="sidebar-demo-copy">
-              <span className="sidebar-demo-title">体验演示桌面</span>
-              <span className="sidebar-demo-desc">无需服务器，立即探索全部功能</span>
-            </span>
-            <MonitorPlay size={15} style={{ color: 'var(--accent-1)' }} />
-          </button>
+          {settings.showDemoCard && (
+            <div className="sidebar-demo-wrap">
+              <button className="sidebar-demo-card" onClick={onDemo}>
+                <span className="sidebar-demo-icon">
+                  <Sparkles size={15} />
+                </span>
+                <span className="sidebar-demo-copy">
+                  <span className="sidebar-demo-title">体验演示桌面</span>
+                  <span className="sidebar-demo-desc">无需服务器，立即探索全部功能</span>
+                </span>
+                <MonitorPlay size={15} style={{ color: 'var(--accent-1)' }} />
+              </button>
+              <button
+                className="sidebar-demo-dismiss"
+                onClick={onDismissDemo}
+                aria-label="关闭演示桌面入口"
+                data-tooltip="关闭入口（可在设置中重新打开）"
+              >
+                <X size={12} />
+              </button>
+            </div>
+          )}
           <div className="sidebar-footer-row">
             <button className="sidebar-footer-btn" onClick={onOpenSettings}>
               <SettingsIcon size={14} />

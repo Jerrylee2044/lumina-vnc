@@ -81,6 +81,7 @@ export interface Settings {
   autoReconnectAttempts: number;
   confirmCloseTabs: boolean;
   showRecent: boolean;
+  showDemoCard: boolean;
 }
 
 export interface HistoryEntry {
@@ -349,4 +350,5 @@ export const DEFAULT_SETTINGS: Settings = {
   autoReconnectAttempts: 3,
   confirmCloseTabs: true,
   showRecent: true,
+  showDemoCard: true,
 };
