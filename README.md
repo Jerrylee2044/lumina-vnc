@@ -191,6 +191,15 @@ npm run dist:dir          # 生成 release/linux-unpacked
 ./scripts/install-local.sh
 ```
 
+### 构建 Debian 安装包
+
+```bash
+npm run dist:deb          # 生成 release/Lumina-VNC-1.0.0-amd64.deb
+sudo dpkg -i release/Lumina-VNC-1.0.0-amd64.deb
+```
+
+Debian/Ubuntu 系也可直接从 GitHub Releases 下载 `.deb` 安装包。
+
 安装后可直接使用：
 
 - 命令行：`lumina-vnc`（或 `lumina-vnc 192.168.1.20:5900` 直接发起连接）
@@ -203,7 +212,7 @@ npm run dist:dir          # 生成 release/linux-unpacked
 ./scripts/uninstall-local.sh
 ```
 
-> 打包便携版 AppImage：`npm run dist`，产物位于 `release/Lumina-VNC-1.0.0-x86_64.AppImage`（需要网络下载 electron-builder 的打包工具；当前推荐使用 `dist:dir` + `install-local.sh` 的本地安装方式）。
+> 打包便携版 AppImage：`npm run dist`，产物位于 `release/Lumina-VNC-1.0.0-x86_64.AppImage`；Debian 安装包使用 `npm run dist:deb`（需要网络下载 electron-builder 的打包工具）。
 
 ## 快速上手
 
@@ -438,7 +447,7 @@ lumina-vnc/
 ├── build/icon.png             # 应用图标
 ├── LICENSE                    # MIT 许可证
 ├── THIRD-PARTY-NOTICES.md     # 第三方组件许可声明
-└── release/linux-unpacked/    # 打包产物（npm run dist:dir）
+└── release/                   # 打包产物（linux-unpacked、.deb 与 AppImage）
 ```
 
 ## 贡献与反馈

@@ -23,7 +23,8 @@
     "test": "npm run test:demo && npm run test:full && npm run test:reconnect && npm run test:x509 && npm run test:monitor",
     "dist:dir": "npm run build && electron-builder --linux dir",
     "dist": "npm run build && electron-builder --linux AppImage",
-    "test:monitor": "node scripts/e2e-monitor.cjs"
+    "test:monitor": "node scripts/e2e-monitor.cjs",
+    "dist:deb": "npm run build && electron-builder --linux deb"
   },
   "dependencies": {
     "pngjs": "^7.0.0",
@@ -71,7 +72,7 @@
       "icon": "build/icon.png",
       "executableName": "lumina-vnc",
       "synopsis": "精致、功能完整的现代 VNC 远程桌面客户端",
-      "description": "Lumina VNC 是一款基于 Electron、React 与 noVNC 的现代 VNC 客户端，支持多标签会话、X509Plain/TLS、SSH 隧道、画质调节、剪贴板同步、截图与 WebM 录制。",
+      "description": "Lumina VNC 是一款基于 Electron、React 与 noVNC 的现代 VNC 客户端，支持多标签会话、X509Plain/TLS、SSH 隧道、SFTP 文件浏览、远程资源监控、画质调节、剪贴板同步、截图与 WebM 录制。",
       "desktop": {
         "entry": {
           "Name": "Lumina VNC",
@@ -79,7 +80,8 @@
           "Categories": "Network;RemoteAccess;",
           "StartupWMClass": "lumina-vnc"
         }
-      }
+      },
+      "maintainer": "Lumina VNC <177781917+Jerrylee2044@users.noreply.github.com>"
     },
     "artifactName": "Lumina-VNC-${version}-${arch}.${ext}"
   }
