@@ -54,6 +54,15 @@ const api = {
     stop: (monitorId) => ipcRenderer.invoke('monitor:stop', monitorId),
     onStats: (cb) => subscribe('monitor:stats', cb),
   },
+  sftp: {
+    open: (connectionId) => ipcRenderer.invoke('sftp:open', connectionId),
+    list: (sftpId, path) => ipcRenderer.invoke('sftp:list', sftpId, path),
+    close: (sftpId) => ipcRenderer.invoke('sftp:close', sftpId),
+    download: (sftpId, remotePath) => ipcRenderer.invoke('sftp:download', sftpId, remotePath),
+    upload: (sftpId, remoteDir, mode) => ipcRenderer.invoke('sftp:upload', sftpId, remoteDir, mode),
+    onProgress: (cb) => subscribe('sftp:progress', cb),
+    onClosed: (cb) => subscribe('sftp:closed', cb),
+  },
   diagnostics: {
     probe: (options) => ipcRenderer.invoke('diagnostics:probe', options),
   },

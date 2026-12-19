@@ -23,6 +23,7 @@ Lumina VNC 是一款基于 **Electron + React + noVNC** 的现代 VNC 远程桌�
 - [快速上手](#快速上手)
 - [连接方式详解](#连接方式详解)
 - [远程资源监控](#远程资源监控)
+- [SFTP 文件浏览](#sftp-文件浏览)
 - [会话内操作与快捷键](#会话内操作与快捷键)
 - [数据与安全](#数据与安全)
 - [常见问题与排查](#常见问题与排查)
@@ -42,6 +43,7 @@ Lumina VNC 是一款基于 **Electron + React + noVNC** 的现代 VNC 远程桌�
 - **X509Plain（TLS + 用户名密码）**：针对 TigerVNC 的 X509Plain 安全类型，主进程代理完成 VeNCrypt 协商、SNI、X509 CA 证书链校验与 TLS 卸载，再透明桥接给 noVNC。
 - **SSH 隧道**：支持 OpenSSH 密钥、ssh-agent，或应用内 `ssh2` 账号密码认证（无需预先配置公钥）；隧道失败时给出明确错误信息。
 - **一键初始化远程桌面**：输入 SSH 主机、端口、账号与密码，向导自动登录远程主机，检测系统与依赖，安装并配置 TigerVNC 与桌面环境，生成随机 8 位 VNC 密码，配置 systemd 开机自启，将连接与凭据保存到本地并可直接通过 SSH 隧道连接。
+- **SFTP 文件浏览**：连接成功后左侧边栏自动连接 SFTP 并切换到文件视图，可浏览远端所有可读目录；支持上传文件、上传文件夹、下载文件、递归下载文件夹，并显示传输进度。
 
 ### 画面与交互
 
@@ -110,7 +112,7 @@ Lumina VNC 是一款基于 **Electron + React + noVNC** 的现代 VNC 远程桌�
 | VNC 协议 | noVNC 1.7（`@novnc/novnc`） | RFB 协议协商、画面渲染、键鼠与剪贴板 |
 | 本地代理 | Node.js `net` / `tls` / `crypto` / `stream` + `ws` | `127.0.0.1` 随机端口 WebSocket 代理与流量统计 |
 | X509Plain | 自研 VeNCrypt 桥接 | 协商、SNI、CA 证书链校验、TLS 卸载与认证中转 |
-| SSH 能力 | OpenSSH + `ssh2` | 密钥/agent 隧道、账号密码隧道、初始化部署、资源监控 |
+| SSH 能力 | OpenSSH + `ssh2` | 密钥/agent 隧道、账号密码隧道、初始化部署、资源监控、SFTP 文件浏览 |
 | 媒体能力 | `MediaRecorder`、Electron `clipboard`、`pngjs` | WebM 录制、剪贴板、PNG 处理 |
 | 本地存储 | JSON + Electron `safeStorage` | 配置、历史与加密凭据 |
 | 打包发布 | electron-builder 26 | `linux-unpacked` 目录与 AppImage |
@@ -134,6 +136,7 @@ flowchart LR
     X509["X509Plain / VeNCrypt 桥接"]
     TUN["SSH 隧道（OpenSSH / ssh2）"]
     MON["远程资源监控（ssh2）"]
+    SFTP["SFTP 文件浏览（ssh2）"]
     PROV["一键初始化 Provisioner"]
     STORE["Store · safeStorage"]
   end
@@ -146,6 +149,7 @@ flowchart LR
   PROXY --> X509 --> REMOTE
   PROXY --> TUN --> REMOTE
   MON --> REMOTE
+  SFTP --> REMOTE
   PROV --> REMOTE
   STORE --> Main
 ```
@@ -280,6 +284,29 @@ npm run dist:dir          # 生成 release/linux-unpacked
 - 快速连接（未保存为连接）与演示桌面不会采集远程资源。
 - 右侧“远程资源”一级目录可整体收起/展开；折叠后仍保留标题，展开后显示实时流量与 CPU / 内存 / 硬盘明细。默认连接后“连接信息”与“远程资源”展开，其余分区默认收起。
 
+## SFTP 文件浏览
+
+连接成功后，左侧边栏会自动连接 SFTP 并切换到 **SFTP** 文件视图，无需额外登录。
+
+### 使用方式
+
+- 侧栏顶部提供 **连接 / SFTP** 切换标签；连接支持 SFTP 的主机后自动切到 SFTP，也可手动切回连接列表。
+- 顶部工具按钮：主目录（`~`）、上一级、根目录（`/`）、刷新，以及当前路径显示（过长时自动省略，悬停可查看完整路径）。
+- 文件列表显示目录与文件（含隐藏文件），目录优先排序；点击目录进入，双击文件直接下载；每行右侧的下载按钮支持下载文件或整个文件夹。
+- **上传文件**：选择本机一个或多个文件上传到当前远端目录。
+- **上传目录**：选择本机文件夹，递归上传到当前远端目录下同名文件夹。
+- **下载**：文件弹出保存对话框；文件夹选择保存目录后递归下载到本地，保留目录结构。
+- 传输过程中在侧栏底部显示文件名、已传输大小与进度条，完成或失败通过 Toast 提示。
+
+### 凭据与连接规则
+
+- SFTP 复用连接的 SSH 访问配置，不额外保存密码：
+  - 连接启用了“独立 SSH 监控配置”时，优先使用该 SSH 账号；
+  - 否则使用“SSH 隧道”的 SSH 账号（密钥 / ssh-agent 或账号密码）。
+- 当前连接既没有 SSH 隧道也没有独立监控 SSH 账号时，SFTP 面板会显示“无法开启 SFTP”，并提供 **重试** 与 **配置连接** 按钮，引导到连接编辑器补充 SSH 信息。
+- SFTP 操作使用远端 SSH 账号自身的文件权限：从主目录开始，可通过根目录/上一级浏览所有有权限访问的路径。
+- 上传遇到同名文件会直接覆盖；当前版本暂不包含远端删除、重命名、权限修改与在线编辑。
+
 ## 会话内操作与快捷键
 
 - 点击远程画面即可聚焦键盘；之后普通按键与 Ctrl 组合键会发送给远程主机（包括 Ctrl+Alt+Del，noVNC 会直接处理）。
@@ -318,6 +345,7 @@ npm run dist:dir          # 生成 release/linux-unpacked
 - VNC 流量只经过 `127.0.0.1` 上随机端口与随机路径的本地 WebSocket 代理，不监听局域网地址。
 - 所有渲染层能力通过 `contextBridge` 暴露的最小 IPC 接口访问，渲染进程禁用 Node.js 集成并启用上下文隔离。
 - 资源监控只执行读取 `/proc/stat`、`/proc/meminfo`、`df -Pk /` 与 `/proc/loadavg` 的只读命令，不会修改远端系统。
+- SFTP 复用已加密保存的 SSH 凭据（`ssh.passwordEnc` / `monitorPasswordEnc`），不会把密码传给渲染进程；上传操作受远端 SSH 账号文件权限限制。
 
 ## 常见问题与排查
 
@@ -352,19 +380,20 @@ A：通过“设置 → 数据与安全 → 导出配置”导出连接与设置
 - 账号密码 SSH 隧道由应用内的 `ssh2` 库实现（支持密码认证，也支持私钥），与密钥模式调用的系统 `ssh` 相互独立。
 - 远程资源监控目前面向 Linux 远端（读取 `/proc/stat`、`/proc/meminfo`、`df` 和 `/proc/loadavg`），需要连接具备可用的 SSH 访问；磁盘统计针对根分区 `/`。
 - 快速连接（未保存为连接）和演示桌面不会采集远程资源；保存连接后可在编辑器中配置独立 SSH 监控，或直接启用 SSH 隧道自动复用其配置。
+- SFTP 依赖连接的 SSH 访问配置，快速连接与演示桌面不会启用 SFTP；SFTP 上传同名文件会覆盖远端文件，暂不支持远端删除/重命名/权限调整，也不支持断点续传。
 
 ## 开发与测试
 
 ```bash
 npm run build              # TypeScript 检查 + Vite 生产构建
 npm run test:demo          # 演示流程端到端测试（26 项）
-npm run test:full          # 模拟 VNC 服务：认证/输入/多标签/全屏/导入导出（31 项）
+npm run test:full          # 模拟 VNC 服务：认证/输入/多标签/全屏/导入导出/SFTP 入口（32 项）
 npm run test:reconnect     # 断线自动重连、SSH 错误提示（7 项）
 npm run test:x509          # 本地模拟 X509Plain 服务器：SNI/CA/认证失败重试/探测（15 项）
 npm run test:monitor       # 模拟 SSH 服务器：远程资源监控采集与面板显示（8 项）
 npm run test:provision     # 一键初始化远程桌面端到端测试（需要可 SSH 登录的测试目标）
 npm run test:packaged      # 已安装的打包版本冒烟测试（3 项，需先 install-local.sh）
-npm test                   # 前五项串行执行（共 87 项）
+npm test                   # 前五项串行执行（共 88 项）
 npm run mock-vnc -- --port 5901 --auth vnc --fail-first
 ```
 
@@ -393,15 +422,16 @@ lumina-vnc/
 │   ├── ssh.cjs                # OpenSSH 密钥/agent 隧道管理
 │   ├── ssh-forward.cjs        # 应用内 ssh2 密码认证隧道转发
 │   ├── monitor.cjs            # 只读 SSH 远程资源监控（CPU / 内存 / 磁盘 / 负载）
+│   ├── sftp.cjs               # SSH SFTP 文件浏览、上传与递归下载
 │   ├── provision.cjs          # 一键初始化：远程检测、安装 TigerVNC 与桌面、systemd、保存连接
 │   ├── diagnostics.cjs        # VNC 握手指南/延迟/X509Plain TLS 探测
 │   ├── demo-server.cjs        # 内置演示服务 + 测试模拟 RFB 服务
 │   └── assets/                # 演示桌面图与图标
 ├── src/
 │   ├── App.tsx                # 应用状态、标签页、快捷键、命令面板
-│   ├── components/            # 侧栏、工作台、会话、弹窗、初始化向导、Toast 等
+│   ├── components/            # 侧栏、SFTP 文件面板、工作台、会话、弹窗、初始化向导、Toast 等
 │   ├── lib/                   # 地址解析、格式化、VNC 按键
-│   ├── styles/                # 设计变量与各模块样式
+│   ├── styles/                # 设计变量与各模块样式（含 sftp.css）
 │   └── types.ts
 ├── scripts/                   # 构建资源、测试、安装/卸载、模拟服务
 ├── docs/screenshots/          # README 截图

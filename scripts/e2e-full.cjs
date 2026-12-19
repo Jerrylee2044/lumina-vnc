@@ -100,6 +100,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const authAgain = await page.locator('.session-workspace.active .auth-card').count();
   check('saved password reconnects without auth prompt', authAgain === 0 && server.stats.authSuccesses === 2, `authSuccesses=${server.stats.authSuccesses}`);
   await page.waitForTimeout(500);
+  await page.waitForSelector('.sftp-error-state', { timeout: 6000 }).catch(() => {});
+  const sftpAuto = await page.evaluate(() => ({
+    activeTab: document.querySelector('.sidebar-mode-tab.active')?.textContent?.trim() || '',
+    errorText: document.querySelector('.sftp-error-state')?.innerText.replace(/\n/g, ' ') || '',
+    hasConfigure: [...document.querySelectorAll('.sftp-error-state button')].some((b) => b.textContent.includes('配置连接')),
+  }));
+  check('sidebar auto-switches to SFTP and explains missing SSH config', sftpAuto.activeTab === 'SFTP' && sftpAuto.errorText.includes('SFTP') && sftpAuto.hasConfigure, JSON.stringify(sftpAuto));
+  await page.locator('.sidebar-mode-tab', { hasText: '连接' }).click();
+  await page.waitForTimeout(250);
   const liveStats = await page.evaluate(() => new Promise((resolve) => {
     const timer = setTimeout(() => resolve(null), 5000);
     const off = window.lumina.vnc.onStats((s) => { clearTimeout(timer); off(); resolve(s); });

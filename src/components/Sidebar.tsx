@@ -1,6 +1,7 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Clock,
+  FolderOpen,
   LayoutGrid,
   MonitorPlay,
   Moon,
@@ -14,7 +15,8 @@ import {
   Sun,
   X,
 } from 'lucide-react';
-import type { Connection, Settings, ThemeMode } from '../types';
+import type { Connection, Session, Settings, ThemeMode } from '../types';
+import { SftpPanel } from './SftpPanel';
 import { endpointLabel, gradientFor, hostPort } from '../lib/format';
 
 export type LibraryFilter =
@@ -38,6 +40,9 @@ interface SidebarProps {
   settings: Settings;
   onThemeToggle: () => void;
   activeConnectionIds: Set<string>;
+  activeSession: Session | null;
+  onNotify: (message: string, kind?: 'info' | 'success' | 'error', duration?: number) => void;
+  onConfigureSftp: (connectionId: string) => void;
 }
 
 function filterKind(filter: LibraryFilter): string {
@@ -60,7 +65,31 @@ export function Sidebar({
   settings,
   onThemeToggle,
   activeConnectionIds,
+  activeSession,
+  onNotify,
+  onConfigureSftp,
 }: SidebarProps) {
+  const [mode, setMode] = useState<'connections' | 'sftp'>('connections');
+  const activeSessionId = activeSession?.id || null;
+  const sftpAvailable = Boolean(activeSession && activeSession.status === 'connected' && !activeSession.isDemo);
+  const lastAutoSessionRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (sftpAvailable && activeSessionId) {
+      if (lastAutoSessionRef.current !== activeSessionId) {
+        lastAutoSessionRef.current = activeSessionId;
+        setMode('sftp');
+      }
+    } else {
+      lastAutoSessionRef.current = null;
+      setMode('connections');
+    }
+  }, [sftpAvailable, activeSessionId]);
+
+  const activeConnection = useMemo(
+    () => (activeSession?.connectionId ? connections.find((c) => c.id === activeSession.connectionId) || null : null),
+    [connections, activeSession?.connectionId]
+  );
   const favorites = useMemo(() => connections.filter((c) => c.favorite), [connections]);
   const recent = useMemo(
     () => connections.filter((c) => c.lastConnectedAt).sort((a, b) => (b.lastConnectedAt || 0) - (a.lastConnectedAt || 0)),
@@ -100,6 +129,29 @@ export function Sidebar({
             <Rocket size={15} />
             一键初始化 VNC
           </button>
+          <div className="sidebar-mode-tabs" role="tablist" aria-label="侧栏功能">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'connections'}
+              className={`sidebar-mode-tab ${mode === 'connections' ? 'active' : ''}`}
+              onClick={() => setMode('connections')}
+            >
+              <LayoutGrid size={13} /> 连接
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'sftp'}
+              className={`sidebar-mode-tab ${mode === 'sftp' ? 'active' : ''}`}
+              onClick={() => setMode('sftp')}
+              disabled={!sftpAvailable}
+              data-tooltip={sftpAvailable ? 'SFTP 文件浏览' : '连接主机后自动开启 SFTP'}
+            >
+              <FolderOpen size={13} /> SFTP
+            </button>
+          </div>
+          {mode === 'connections' && (
           <div className="sidebar-search">
             <Search size={14} />
             <input
@@ -114,8 +166,17 @@ export function Sidebar({
               </button>
             )}
           </div>
+          )}
         </div>
 
+        {mode === 'sftp' ? (
+          <SftpPanel
+            session={activeSession}
+            connection={activeConnection}
+            onNotify={onNotify}
+            onConfigure={onConfigureSftp}
+          />
+        ) : (
         <div className="sidebar-scroll">
           <nav>
             <div className="sidebar-section-label">资料库</div>
@@ -205,6 +266,7 @@ export function Sidebar({
             )}
           </div>
         </div>
+        )}
 
         <div className="sidebar-footer">
           {settings.showDemoCard && (

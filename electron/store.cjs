@@ -280,7 +280,7 @@ class Store {
     return { password: this.decryptSecret(conn.ssh.passwordEnc), hasPassword: true };
   }
 
-  getMonitorConfig(id) {
+  getSshAccessConfig(id) {
     const conn = this.connections.find((c) => c.id === id);
     if (!conn) return null;
     const ssh = conn.ssh && typeof conn.ssh === 'object' ? conn.ssh : {};
@@ -316,6 +316,10 @@ class Store {
       };
     }
     return null;
+  }
+
+  getMonitorConfig(id) {
+    return this.getSshAccessConfig(id);
   }
 
   setPassword(id, password) {

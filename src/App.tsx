@@ -784,6 +784,12 @@ export default function App() {
           settings={settings}
           onThemeToggle={handleThemeToggle}
           activeConnectionIds={activeConnectionIds}
+          activeSession={activeSession}
+          onNotify={(message, kind, duration) => toast.push(message, kind || 'info', duration)}
+          onConfigureSftp={(connectionId) => {
+            const conn = connections.find((c) => c.id === connectionId);
+            if (conn) openEditConnection(conn);
+          }}
         />
 
         <main className="main-area">

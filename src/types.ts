@@ -156,6 +156,58 @@ export interface ProxyStats {
   elapsedMs: number;
 }
 
+export interface SftpEntry {
+  name: string;
+  path: string;
+  type: 'dir' | 'file' | 'link' | 'other';
+  size: number;
+  mtime: number;
+  mode: number;
+}
+
+export interface SftpOpenResult {
+  sftpId: string;
+  cwd: string;
+  home: string;
+}
+
+export interface SftpListResult {
+  path: string;
+  entries: SftpEntry[];
+}
+
+export interface SftpDownloadResult {
+  saved: boolean;
+  canceled?: boolean;
+  path?: string;
+  size?: number;
+  files?: number;
+  bytes?: number;
+  isDirectory?: boolean;
+}
+
+export interface SftpUploadResult {
+  uploaded: number;
+  canceled?: boolean;
+  bytes?: number;
+  folder?: string;
+  isDirectory?: boolean;
+}
+
+export interface SftpProgress {
+  sftpId: string;
+  direction: 'upload' | 'download';
+  name: string;
+  transferred: number;
+  total: number;
+  done: boolean;
+}
+
+export interface SftpClosedEvent {
+  sftpId: string;
+  message: string;
+}
+
 export interface RemoteMonitorStats {
   monitorId: string;
   connectionId: string | null;
@@ -284,6 +336,15 @@ export interface LuminaApi {
     start: (connectionId: string) => Promise<{ monitorId: string; intervalMs: number }>;
     stop: (monitorId: string) => Promise<{ stopped: boolean }>;
     onStats: (cb: (stats: RemoteMonitorStats) => void) => () => void;
+  };
+  sftp: {
+    open: (connectionId: string) => Promise<SftpOpenResult>;
+    list: (sftpId: string, path: string) => Promise<SftpListResult>;
+    close: (sftpId: string) => Promise<{ closed: boolean }>;
+    download: (sftpId: string, remotePath: string) => Promise<SftpDownloadResult>;
+    upload: (sftpId: string, remoteDir: string, mode: 'files' | 'dir') => Promise<SftpUploadResult>;
+    onProgress: (cb: (progress: SftpProgress) => void) => () => void;
+    onClosed: (cb: (event: SftpClosedEvent) => void) => () => void;
   };
   diagnostics: {
     probe: (options: {

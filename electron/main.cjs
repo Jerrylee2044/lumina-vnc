@@ -6,6 +6,7 @@ const { ProxyManager } = require('./proxy.cjs');
 const { SshTunnelManager } = require('./ssh.cjs');
 const { SshForwardManager } = require('./ssh-forward.cjs');
 const { RemoteMonitorManager } = require('./monitor.cjs');
+const { SftpManager } = require('./sftp.cjs');
 const { Provisioner } = require('./provision.cjs');
 const { probe } = require('./diagnostics.cjs');
 const { DemoVncServer } = require('./demo-server.cjs');
@@ -38,6 +39,7 @@ let proxyManager = null;
 let sshManager = null;
 let forwardManager = null;
 let monitorManager = null;
+let sftpManager = null;
 let provisioner = null;
 let demoServer = null;
 let pendingQuickTarget = null;
@@ -338,6 +340,18 @@ function registerIpc() {
   });
   register('monitor:stop', (_event, monitorId) => monitorManager.stop(monitorId));
 
+  register('sftp:open', async (_event, connectionId) => {
+    const config = store.getSshAccessConfig(String(connectionId || ''));
+    if (!config) {
+      throw new Error('当前连接未配置 SSH 账号，无法开启 SFTP。请在连接编辑器中配置 SSH 隧道或远程资源监控。');
+    }
+    return sftpManager.open(config);
+  });
+  register('sftp:list', (_event, sftpId, target) => sftpManager.list(sftpId, target));
+  register('sftp:close', (_event, sftpId) => sftpManager.close(sftpId));
+  register('sftp:download', (event, sftpId, remotePath) => sftpManager.download(sftpId, remotePath, getWindow(event)));
+  register('sftp:upload', (event, sftpId, remotePath, mode) => sftpManager.upload(sftpId, remotePath, mode, getWindow(event)));
+
   register('provision:run', (_event, options) => provisioner.run(options || {}));
   register('provision:cancel', (_event, jobId) => provisioner.cancel(jobId));
 }
@@ -371,6 +385,9 @@ function wireEvents() {
     sendToRenderer(channel, payload);
   });
   monitorManager = new RemoteMonitorManager((channel, payload) => {
+    sendToRenderer(channel, payload);
+  });
+  sftpManager = new SftpManager((channel, payload) => {
     sendToRenderer(channel, payload);
   });
   provisioner = new Provisioner({
@@ -427,6 +444,9 @@ app.on('before-quit', () => {
   } catch {}
   try {
     monitorManager?.closeAll();
+  } catch {}
+  try {
+    sftpManager?.closeAll();
   } catch {}
   try {
     demoServer?.close();
