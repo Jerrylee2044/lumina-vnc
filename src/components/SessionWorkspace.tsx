@@ -87,14 +87,14 @@ const QUALITY_PRESETS = [
 
 type PanelSectionId = 'info' | 'resources' | 'keys' | 'clipboard' | 'tips';
 
-const PANEL_SECTIONS_KEY = 'lumina.panel.collapsedSections';
+const PANEL_SECTIONS_KEY = 'lumina.panel.collapsedSections.v2';
 
 const DEFAULT_PANEL_SECTIONS: Record<PanelSectionId, boolean> = {
   info: false,
   resources: false,
-  keys: false,
-  clipboard: false,
-  tips: false,
+  keys: true,
+  clipboard: true,
+  tips: true,
 };
 
 function loadCollapsedSections(): Record<PanelSectionId, boolean> {
@@ -104,11 +104,11 @@ function loadCollapsedSections(): Record<PanelSectionId, boolean> {
     if (!raw) return { ...DEFAULT_PANEL_SECTIONS };
     const parsed = JSON.parse(raw);
     return {
-      info: Boolean(parsed?.info),
-      resources: Boolean(parsed?.resources),
-      keys: Boolean(parsed?.keys),
-      clipboard: Boolean(parsed?.clipboard),
-      tips: Boolean(parsed?.tips),
+      info: typeof parsed?.info === 'boolean' ? parsed.info : DEFAULT_PANEL_SECTIONS.info,
+      resources: typeof parsed?.resources === 'boolean' ? parsed.resources : DEFAULT_PANEL_SECTIONS.resources,
+      keys: typeof parsed?.keys === 'boolean' ? parsed.keys : DEFAULT_PANEL_SECTIONS.keys,
+      clipboard: typeof parsed?.clipboard === 'boolean' ? parsed.clipboard : DEFAULT_PANEL_SECTIONS.clipboard,
+      tips: typeof parsed?.tips === 'boolean' ? parsed.tips : DEFAULT_PANEL_SECTIONS.tips,
     };
   } catch {
     return { ...DEFAULT_PANEL_SECTIONS };

@@ -124,6 +124,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const keyAfterCAD = server.stats.keyEvents;
   check('Ctrl+Alt+Del sends key sequence to server', keyAfterCAD - keyBefore === 6, `events +${keyAfterCAD - keyBefore}`);
 
+  const keysSection = page.locator('.session-workspace.active .sp-section', { hasText: '发送特殊按键' }).first();
+  if (await keysSection.evaluate((el) => el.classList.contains('collapsed'))) {
+    await keysSection.locator('.sp-collapse-btn').click();
+    await page.waitForTimeout(200);
+  }
   await page.locator('.special-key', { hasText: 'Alt + Tab' }).click();
   await page.waitForTimeout(350);
   check('special-key panel sends Alt+Tab chord', server.stats.keyEvents - keyAfterCAD === 4, `events +${server.stats.keyEvents - keyAfterCAD}`);

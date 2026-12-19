@@ -41,6 +41,11 @@ const check = (name, cond, extra = '') => {
   // Collapsible side panel sections (only top-level sections collapse)
   const collapseBtnCount = await page.locator('.session-workspace.active .session-panel .sp-collapse-btn').count();
   check('all top-level side panel sections have collapse buttons', collapseBtnCount === 5, `${collapseBtnCount} buttons`);
+  const defaultLayout = await page.evaluate(() => {
+    const sections = [...document.querySelectorAll('.session-workspace.active .sp-section')];
+    return Object.fromEntries(sections.map((el) => [el.querySelector('.sp-section-toggle')?.textContent.trim(), el.classList.contains('collapsed')]));
+  });
+  check('default panel opens 连接信息 and 远程资源, collapses the rest', defaultLayout['连接信息'] === false && defaultLayout['远程资源'] === false && defaultLayout['发送特殊按键'] === true && defaultLayout['剪贴板'] === true && defaultLayout['操作提示'] === true, JSON.stringify(defaultLayout));
   const infoSection = page.locator('.session-workspace.active .sp-section', { hasText: '连接信息' }).first();
   await infoSection.locator('.sp-collapse-btn').click();
   await page.waitForTimeout(200);
@@ -64,10 +69,10 @@ const check = (name, cond, extra = '') => {
   await page.waitForTimeout(200);
   const panelRestored = await page.evaluate(() => {
     const sections = [...document.querySelectorAll('.session-workspace.active .sp-section')];
-    const stored = JSON.parse(localStorage.getItem('lumina.panel.collapsedSections') || '{}');
+    const stored = JSON.parse(localStorage.getItem('lumina.panel.collapsedSections.v2') || '{}');
     return { collapsed: sections.filter((el) => el.classList.contains('collapsed')).length, traffic: document.querySelectorAll('.session-workspace.active .sp-traffic').length, stored };
   });
-  check('side panel sections expand again and remember state', panelRestored.collapsed === 0 && panelRestored.traffic === 1 && panelRestored.stored?.info === false && panelRestored.stored?.resources === false, JSON.stringify(panelRestored));
+  check('side panel sections expand again and remember state', panelRestored.collapsed === 3 && panelRestored.traffic === 1 && panelRestored.stored?.info === false && panelRestored.stored?.resources === false && panelRestored.stored?.keys === true && panelRestored.stored?.clipboard === true && panelRestored.stored?.tips === true, JSON.stringify(panelRestored));
 
   // Scale 1:1
   await page.locator('.session-workspace.active .session-scale button').nth(1).click();
@@ -135,6 +140,11 @@ const check = (name, cond, extra = '') => {
   await app.evaluate(({ clipboard }) => clipboard.writeText('Lumina clipboard e2e test 你好'));
   await page.locator('.session-workspace.active .session-actions .icon-btn').filter({ has: page.locator('svg.lucide-clipboard-paste') }).click();
   await page.waitForTimeout(500);
+  const clipboardSection = page.locator('.session-workspace.active .sp-section', { hasText: '剪贴板' }).first();
+  if (await clipboardSection.evaluate((el) => el.classList.contains('collapsed'))) {
+    await clipboardSection.locator('.sp-collapse-btn').click();
+    await page.waitForTimeout(200);
+  }
   const clip = await page.evaluate(() => ({
     items: [...document.querySelectorAll('.clip-text')].map((e) => e.textContent),
     toast: [...document.querySelectorAll('.toast-message')].map((t) => t.textContent).join(' | '),
