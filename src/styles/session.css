@@ -1119,6 +1119,120 @@
   color: var(--muted);
 }
 
+.sp-resource {
+  margin-top: 12px;
+  padding-top: 11px;
+  border-top: 1px solid var(--hairline);
+}
+
+.sp-resource-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.sp-resource-head em {
+  font-style: normal;
+  font-size: 9.5px;
+  font-weight: 500;
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+.sp-resource-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: var(--faint);
+}
+
+.sp-resource-error {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--warning, #f0b35b);
+}
+
+.sp-resource-error .sp-link {
+  flex-shrink: 0;
+  font-size: 10.5px;
+}
+
+.sp-res-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sp-res-item {
+  padding: 8px 9px;
+  border-radius: 10px;
+  background: var(--input-bg);
+  border: 1px solid var(--hairline);
+}
+
+.sp-res-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.sp-res-top span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sp-res-top strong {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.sp-res-top strong.hot {
+  color: var(--danger, #ff6b6b);
+}
+
+.sp-res-bar {
+  height: 4px;
+  margin-top: 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  overflow: hidden;
+}
+
+.sp-res-bar span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent-grad);
+  transition: width 0.4s var(--ease);
+}
+
+.sp-res-bar span.hot {
+  background: linear-gradient(90deg, #ff8a5c, #ff4d6d);
+}
+
+.sp-res-sub {
+  margin-top: 4px;
+  font-size: 9.5px;
+  color: var(--faint);
+}
+
 .special-key {
   display: flex;
   flex-direction: column;

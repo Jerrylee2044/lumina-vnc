@@ -55,6 +55,13 @@ interface FormState {
   sshKeyPath: string;
   sshAuthMode: 'key' | 'password';
   sshPassword: string;
+  monitorEnabled: boolean;
+  monitorHost: string;
+  monitorPort: string;
+  monitorUser: string;
+  monitorKeyPath: string;
+  monitorAuthMode: 'key' | 'password';
+  monitorPassword: string;
   securityMode: SecurityMode;
   caCertPath: string;
 }
@@ -92,6 +99,13 @@ function buildInitial(
       sshKeyPath: editing.ssh.keyPath || '',
       sshAuthMode: editing.ssh.authMode === 'password' ? 'password' : 'key',
       sshPassword: '',
+      monitorEnabled: Boolean(editing.monitor?.enabled),
+      monitorHost: editing.monitor?.host || '',
+      monitorPort: String(editing.monitor?.port || 22),
+      monitorUser: editing.monitor?.user || '',
+      monitorKeyPath: editing.monitor?.keyPath || '',
+      monitorAuthMode: editing.monitor?.authMode === 'password' ? 'password' : 'key',
+      monitorPassword: '',
       securityMode: editing.securityMode === 'x509plain' ? 'x509plain' : 'auto',
       caCertPath: editing.caCertPath || '',
     };
@@ -120,6 +134,13 @@ function buildInitial(
     sshKeyPath: '',
     sshAuthMode: 'key',
     sshPassword: '',
+    monitorEnabled: false,
+    monitorHost: '',
+    monitorPort: '22',
+    monitorUser: '',
+    monitorKeyPath: '',
+    monitorAuthMode: 'key',
+    monitorPassword: '',
     securityMode: 'auto',
     caCertPath: '',
   };
@@ -138,6 +159,7 @@ export function ConnectionModal({
   const [form, setForm] = useState<FormState>(() => buildInitial(editing, settings, initialHost, preset));
   const [showPassword, setShowPassword] = useState(false);
   const [showSshPassword, setShowSshPassword] = useState(false);
+  const [showMonitorPassword, setShowMonitorPassword] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [testing, setTesting] = useState(false);
@@ -171,6 +193,20 @@ export function ConnectionModal({
       if (form.sshAuthMode === 'password') {
         const hasSaved = Boolean(editing?.ssh?.hasPassword && editing.ssh.authMode === 'password');
         if (!form.sshPassword && !hasSaved) return '密码认证的 SSH 隧道必须填写 SSH 密码';
+      }
+    }
+    if (form.monitorEnabled) {
+      const hasCustom = Boolean(form.monitorHost.trim() || form.monitorUser.trim());
+      const reuseSsh = form.sshEnabled && !hasCustom;
+      if (!reuseSsh) {
+        if (!form.monitorHost.trim()) return '启用远程资源监控时必须填写 SSH 主机';
+        if (!form.monitorUser.trim()) return '启用远程资源监控时必须填写 SSH 用户名';
+        const mp = Number(form.monitorPort);
+        if (!Number.isInteger(mp) || mp < 1 || mp > 65535) return '监控 SSH 端口必须在 1–65535 之间';
+        if (form.monitorAuthMode === 'password') {
+          const hasSaved = Boolean(editing?.monitor?.hasPassword && editing.monitor.authMode === 'password');
+          if (!form.monitorPassword && !hasSaved) return '资源监控使用密码认证时必须填写 SSH 密码';
+        }
       }
     }
     if (form.securityMode === 'x509plain') {
@@ -248,6 +284,15 @@ export function ConnectionModal({
           keyPath: form.sshAuthMode === 'key' ? form.sshKeyPath.trim() : '',
           authMode: form.sshAuthMode,
           password: form.sshAuthMode === 'password' && form.sshPassword ? form.sshPassword : undefined,
+        },
+        monitor: {
+          enabled: form.monitorEnabled,
+          host: form.monitorHost.trim(),
+          port: Number(form.monitorPort) || 22,
+          user: form.monitorUser.trim(),
+          keyPath: form.monitorAuthMode === 'key' ? form.monitorKeyPath.trim() : '',
+          authMode: form.monitorAuthMode,
+          password: form.monitorAuthMode === 'password' && form.monitorPassword ? form.monitorPassword : undefined,
         },
         securityMode: form.securityMode,
         caCertPath: form.securityMode === 'x509plain' ? form.caCertPath.trim() : '',
@@ -685,6 +730,134 @@ export function ConnectionModal({
                   {form.sshAuthMode === 'key'
                     ? '密钥模式通过系统 OpenSSH 客户端（BatchMode）建立隧道，支持密钥文件或 ssh-agent，不支持交互式密码。'
                     : '密码模式由应用内 SSH 客户端建立隧道；SSH 密码会与 VNC 密码一样加密保存在本地，仅用于本机转发连接。'}
+                </p>
+              </div>
+            )}
+          </section>
+
+          <section className="form-section">
+            <div className="form-section-title">
+              远程资源监控
+              <span className="form-section-badge">
+                <Activity size={12} /> 可选
+              </span>
+            </div>
+            <div className="switch-row" style={{ paddingTop: 0 }}>
+              <div className="switch-copy">
+                <div className="switch-title">使用独立 SSH 监控配置</div>
+                <div className="switch-desc">
+                  通过只读 SSH 会话采集远端 CPU / 内存 / 磁盘占用并显示在会话右侧。已启用 SSH 隧道时默认复用隧道配置；如需使用其他账号，可开启此项单独填写。
+                </div>
+              </div>
+              <button
+                type="button"
+                className={`switch ${form.monitorEnabled ? 'on' : ''}`}
+                onClick={() => set('monitorEnabled', !form.monitorEnabled)}
+                aria-pressed={form.monitorEnabled}
+                aria-label="启用独立 SSH 监控配置"
+              />
+            </div>
+            {!form.monitorEnabled && (
+              <p className="field-hint">
+                {form.sshEnabled
+                  ? '当前已启用 SSH 隧道：会话连接后将自动复用该 SSH 连接采集远程资源，无需额外配置。'
+                  : '当前未启用 SSH 隧道：开启上方开关并填写 SSH 账号后，可在会话右侧查看远程资源占用。'}
+              </p>
+            )}
+            {form.monitorEnabled && (
+              <div className="form-grid form-grid-ssh">
+                <label className="field">
+                  <span className="field-label">监控 SSH 主机</span>
+                  <input
+                    className="input mono"
+                    value={form.monitorHost}
+                    onChange={(e) => set('monitorHost', e.target.value)}
+                    placeholder={form.sshEnabled ? '留空则复用 SSH 隧道主机' : '192.168.1.10 或 host.example.com'}
+                    spellCheck={false}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">监控 SSH 端口</span>
+                  <input
+                    className="input mono"
+                    value={form.monitorPort}
+                    onChange={(e) => set('monitorPort', e.target.value.replace(/[^\d]/g, ''))}
+                    placeholder="22"
+                    inputMode="numeric"
+                    maxLength={5}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">监控 SSH 用户名</span>
+                  <input
+                    className="input mono"
+                    value={form.monitorUser}
+                    onChange={(e) => set('monitorUser', e.target.value)}
+                    placeholder={form.sshEnabled ? '留空则复用 SSH 隧道用户' : 'jerry'}
+                    spellCheck={false}
+                  />
+                </label>
+                <div className="field">
+                  <span className="field-label">认证方式</span>
+                  <div className="segmented">
+                    <button
+                      type="button"
+                      className={form.monitorAuthMode === 'key' ? 'active' : ''}
+                      onClick={() => set('monitorAuthMode', 'key')}
+                    >
+                      密钥 / ssh-agent
+                    </button>
+                    <button
+                      type="button"
+                      className={form.monitorAuthMode === 'password' ? 'active' : ''}
+                      onClick={() => set('monitorAuthMode', 'password')}
+                    >
+                      账号密码
+                    </button>
+                  </div>
+                </div>
+                {form.monitorAuthMode === 'key' ? (
+                  <label className="field form-span-2">
+                    <span className="field-label">私钥路径（可选）</span>
+                    <input
+                      className="input mono"
+                      value={form.monitorKeyPath}
+                      onChange={(e) => set('monitorKeyPath', e.target.value)}
+                      placeholder="~/.ssh/id_ed25519 或留空使用 ssh-agent"
+                      spellCheck={false}
+                    />
+                  </label>
+                ) : (
+                  <label className="field form-span-2">
+                    <span className="field-label">监控 SSH 密码</span>
+                    <div className="input-wrap">
+                      <Lock size={14} />
+                      <input
+                        className="input has-suffix"
+                        type={showMonitorPassword ? 'text' : 'password'}
+                        value={form.monitorPassword}
+                        onChange={(e) => set('monitorPassword', e.target.value)}
+                        placeholder={
+                          editing?.monitor?.hasPassword && editing.monitor.authMode === 'password'
+                            ? '已保存（留空则保持不变）'
+                            : 'SSH 登录密码'
+                        }
+                        autoComplete="new-password"
+                        spellCheck={false}
+                      />
+                      <button
+                        type="button"
+                        className="icon-btn input-suffix-btn"
+                        onClick={() => setShowMonitorPassword((v) => !v)}
+                        aria-label={showMonitorPassword ? '隐藏监控 SSH 密码' : '显示监控 SSH 密码'}
+                      >
+                        {showMonitorPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                      </button>
+                    </div>
+                  </label>
+                )}
+                <p className="field-hint form-span-2">
+                  监控只执行读取 <code>/proc/stat</code>、<code>/proc/meminfo</code> 与 <code>df</code> 的只读命令，不会修改远端系统；密码同样加密保存在本地。
                 </p>
               </div>
             )}

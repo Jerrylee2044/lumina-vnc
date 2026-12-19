@@ -49,6 +49,11 @@ const api = {
     onTls: (cb) => subscribe('vnc:tls', cb),
     onSshClosed: (cb) => subscribe('ssh:closed', cb),
   },
+  monitor: {
+    start: (connectionId) => ipcRenderer.invoke('monitor:start', connectionId),
+    stop: (monitorId) => ipcRenderer.invoke('monitor:stop', monitorId),
+    onStats: (cb) => subscribe('monitor:stats', cb),
+  },
   diagnostics: {
     probe: (options) => ipcRenderer.invoke('diagnostics:probe', options),
   },

@@ -31,6 +31,15 @@ const DEFAULT_SSH = {
   authMode: 'key',
 };
 
+const DEFAULT_MONITOR = {
+  enabled: false,
+  host: '',
+  port: 22,
+  user: '',
+  keyPath: '',
+  authMode: 'key',
+};
+
 function readJson(file, fallback) {
   try {
     if (!fs.existsSync(file)) return fallback;
@@ -75,6 +84,16 @@ function cleanConnection(input, existing) {
     keyPath: cleanText(sshIn.keyPath, 1024),
     authMode: sshAuthMode,
   };
+  const monitorIn = input.monitor && typeof input.monitor === 'object' ? input.monitor : DEFAULT_MONITOR;
+  const monitorAuthMode = monitorIn.authMode === 'password' ? 'password' : 'key';
+  const monitor = {
+    enabled: Boolean(monitorIn.enabled),
+    host: cleanText(monitorIn.host, 255),
+    port: clampInt(monitorIn.port, 1, 65535, 22),
+    user: cleanText(monitorIn.user, 120),
+    keyPath: cleanText(monitorIn.keyPath, 1024),
+    authMode: monitorAuthMode,
+  };
   const scaleMode = ['fit', 'actual', 'remote', 'custom'].includes(input.scaleMode)
     ? input.scaleMode
     : 'fit';
@@ -98,6 +117,7 @@ function cleanConnection(input, existing) {
     qualityLevel: clampInt(input.qualityLevel, 0, 9, 6),
     compressionLevel: clampInt(input.compressionLevel, 0, 9, 2),
     ssh,
+    monitor,
     securityMode,
     caCertPath: cleanText(input.caCertPath, 1024),
     createdAt: existing ? existing.createdAt : now,
@@ -162,7 +182,7 @@ class Store {
   }
 
   sanitizeConnection(conn) {
-    const { passwordEnc, ...rest } = conn;
+    const { passwordEnc, monitorPasswordEnc, ...rest } = conn;
     const sshIn = conn.ssh && typeof conn.ssh === 'object' ? conn.ssh : {};
     const { passwordEnc: sshPasswordEnc, ...sshRest } = sshIn;
     const ssh = {
@@ -174,7 +194,18 @@ class Store {
       authMode: sshRest.authMode === 'password' ? 'password' : 'key',
       hasPassword: Boolean(sshPasswordEnc),
     };
-    return { ...rest, ssh, hasPassword: Boolean(passwordEnc) };
+    const monitorIn = conn.monitor && typeof conn.monitor === 'object' ? conn.monitor : {};
+    const { passwordEnc: monitorPassword, hasPassword: _monitorHasPassword, ...monitorRest } = monitorIn;
+    const monitor = {
+      enabled: Boolean(monitorRest.enabled),
+      host: monitorRest.host || '',
+      port: monitorRest.port || 22,
+      user: monitorRest.user || '',
+      keyPath: monitorRest.keyPath || '',
+      authMode: monitorRest.authMode === 'password' ? 'password' : 'key',
+      hasPassword: Boolean(monitorPassword),
+    };
+    return { ...rest, ssh, monitor, hasPassword: Boolean(passwordEnc) };
   }
 
   listConnections() {
@@ -214,6 +245,15 @@ class Store {
       }
     }
 
+    const monitorIn = input.monitor && typeof input.monitor === 'object' ? input.monitor : {};
+    if (typeof monitorIn.password === 'string' && monitorIn.password.length > 0) {
+      clean.monitorPasswordEnc = this.encryptSecret(monitorIn.password);
+    } else if (monitorIn.clearPassword) {
+      delete clean.monitorPasswordEnc;
+    } else if (existing && existing.monitorPasswordEnc) {
+      clean.monitorPasswordEnc = existing.monitorPasswordEnc;
+    }
+
     const index = this.connections.findIndex((c) => c.id === clean.id);
     if (index >= 0) this.connections[index] = clean;
     else this.connections.unshift(clean);
@@ -238,6 +278,44 @@ class Store {
     const conn = this.connections.find((c) => c.id === id);
     if (!conn || !conn.ssh || !conn.ssh.passwordEnc) return { password: '', hasPassword: false };
     return { password: this.decryptSecret(conn.ssh.passwordEnc), hasPassword: true };
+  }
+
+  getMonitorConfig(id) {
+    const conn = this.connections.find((c) => c.id === id);
+    if (!conn) return null;
+    const ssh = conn.ssh && typeof conn.ssh === 'object' ? conn.ssh : {};
+    const mon = conn.monitor && typeof conn.monitor === 'object' ? conn.monitor : {};
+    const monHost = cleanText(mon.host, 255);
+    const monUser = cleanText(mon.user, 120);
+    const standalone = Boolean(mon.enabled) && (Boolean(monHost) || !ssh.enabled);
+    if (standalone) {
+      if (!monHost || !monUser) return null;
+      const authMode = mon.authMode === 'password' ? 'password' : 'key';
+      return {
+        connectionId: id,
+        source: 'monitor',
+        host: monHost,
+        port: clampInt(mon.port, 1, 65535, 22),
+        user: monUser,
+        authMode,
+        keyPath: mon.keyPath || '',
+        password: authMode === 'password' ? this.decryptSecret(conn.monitorPasswordEnc) : '',
+      };
+    }
+    if (ssh.enabled && ssh.host && ssh.user) {
+      const authMode = ssh.authMode === 'password' ? 'password' : 'key';
+      return {
+        connectionId: id,
+        source: 'ssh',
+        host: ssh.host,
+        port: clampInt(ssh.port, 1, 65535, 22),
+        user: ssh.user,
+        authMode,
+        keyPath: ssh.keyPath || '',
+        password: authMode === 'password' ? this.decryptSecret(ssh.passwordEnc) : '',
+      };
+    }
+    return null;
   }
 
   setPassword(id, password) {

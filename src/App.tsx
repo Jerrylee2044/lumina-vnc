@@ -86,6 +86,7 @@ function presetFromSession(session: Session): Connection {
     qualityLevel: session.qualityLevel,
     compressionLevel: session.compressionLevel,
     ssh: { ...session.ssh },
+    monitor: { enabled: false, host: '', port: 22, user: '', keyPath: '', authMode: 'key', hasPassword: false },
     securityMode: session.securityMode,
     caCertPath: session.caCertPath,
     hasPassword: session.hasPassword,
@@ -902,6 +903,10 @@ export default function App() {
                 onConnectionUpdated={handleConnectionUpdated}
                 onNotify={(message, kind, duration) => toast.push(message, kind || 'info', duration)}
                 onSaveAsConnection={handleSaveAsConnection}
+                onConfigureMonitor={(connectionId) => {
+                  const conn = connections.find((c) => c.id === connectionId);
+                  if (conn) openEditConnection(conn);
+                }}
                 reconnectSignal={reconnectSignals[session.id] || 0}
               />
             ))}

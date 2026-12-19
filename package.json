@@ -20,9 +20,10 @@
     "test:x509": "node scripts/e2e-x509.cjs",
     "test:provision": "node scripts/e2e-provision.cjs",
     "test:packaged": "node scripts/e2e-packaged.cjs",
-    "test": "npm run test:demo && npm run test:full && npm run test:reconnect && npm run test:x509",
+    "test": "npm run test:demo && npm run test:full && npm run test:reconnect && npm run test:x509 && npm run test:monitor",
     "dist:dir": "npm run build && electron-builder --linux dir",
-    "dist": "npm run build && electron-builder --linux AppImage"
+    "dist": "npm run build && electron-builder --linux AppImage",
+    "test:monitor": "node scripts/e2e-monitor.cjs"
   },
   "dependencies": {
     "pngjs": "^7.0.0",

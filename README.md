@@ -20,6 +20,7 @@ Lumina VNC 是一款基于 **Electron + React + noVNC** 的现代 VNC 远程桌�
 - **截图与录制**：任意时刻保存完整分辨率 PNG 截图；把当前会话录制为 WebM（VP9/VP8）视频，即使画面静止也能连续录制。
 - **特殊按键与输入**：一键发送 Ctrl+Alt+Del、Alt+Tab、Alt+F4、Super、Print Screen 等；仅查看模式禁止键鼠输入；支持共享会话。
 - **实时信息面板**：连接信息、TLS 套件、分辨率、协议版本、实时上下行速率、流量曲线、累计流量与连接时长。
+- **远程资源监控**：在右侧“实时流量”下方通过只读 SSH 会话每 2 秒采集远端 CPU、内存、根分区磁盘占用与平均负载，带进度条和高占用提示；可复用 SSH 隧道配置或单独配置监控 SSH 账号。
 - **不遮挡画面**：缩放、适配模式与实时状态（TLS、上下行速率、连接时长、录制状态）全部集中在顶部工具栏中，位于“适应 / 1:1 / 自适应”切换的左侧，画面区域不再叠加任何悬浮控件；窄窗口时状态芯片自动收起，信息仍可在右侧面板查看。
 - **现代界面**：深色 / 浅色 / 跟随系统三种主题，5 种强调色，毛玻璃面板、流畅动效、响应式布局；全屏模式沉浸显示，工具栏自动隐藏。
 - **效率工具**：命令面板（Ctrl+K）、快捷键速查、快速连接（支持 `host:port`、`user@host`、`host:display`）、命令行传入目标、内置演示桌面。
@@ -142,7 +143,7 @@ npm run dist:dir          # 生成 release/linux-unpacked
 
 - 点击远程画面即可聚焦键盘；之后普通按键与 Ctrl 组合键会发送给远程主机（包括 Ctrl+Alt+Del，noVNC 会直接处理）。
 - 顶部工具栏提供：缩放模式、缩放比例、画质与压缩、发送剪贴板、保存截图、录制、仅查看、全屏、信息面板、断开连接。
-- 右侧信息面板提供：连接详情、实时流量与曲线、特殊按键（Ctrl+Alt+Del / Alt+Tab / Alt+F4 / Super / Esc / Print Screen / Backspace）、剪贴板历史、保存为常用连接（快速连接会话）。
+- 右侧信息面板提供：连接详情、实时流量与曲线、远程资源（CPU / 内存 / 硬盘占用与负载，需配置 SSH 监控）、特殊按键（Ctrl+Alt+Del / Alt+Tab / Alt+F4 / Super / Esc / Print Screen / Backspace）、剪贴板历史、保存为常用连接（快速连接会话）。
 - 全屏模式下标题栏、侧栏、标签栏与信息面板隐藏；移动鼠标或点击屏幕会显示悬浮工具栏，2.8 秒无操作后自动隐藏。
 - 关闭已连接的标签页会先弹出确认（可在设置中关闭确认）。
 
@@ -172,7 +173,7 @@ npm run dist:dir          # 生成 release/linux-unpacked
 - 密码保存：
   - 优先调用 Electron `safeStorage`（系统密钥环，如 gnome-libsecret / kwallet）；
   - 如果系统没有可用的密钥环，会回退到 `b64:` 基础混淆并在“设置 → 数据与安全”以及首页安全卡片中明确提示；
-  - SSH 密码保存于连接的 `ssh.passwordEnc`，VNC 密码保存于 `passwordEnc`；
+  - SSH 密码保存于连接的 `ssh.passwordEnc`，独立资源监控的 SSH 密码保存于 `monitorPasswordEnc`，VNC 密码保存于 `passwordEnc`；
   - 导出的备份 JSON **永远不包含密码或加密凭据**；
   - 认证弹窗中只有认证成功后才写入保存的凭据，失败或取消不会覆盖旧密码。
 - VNC 流量只经过 `127.0.0.1` 上随机端口与随机路径的本地 WebSocket 代理，不监听局域网地址。
@@ -189,6 +190,8 @@ npm run dist:dir          # 生成 release/linux-unpacked
 - 一键初始化需要远端账号具有 root 或免密/可提权的 sudo 权限；包管理完整支持 APT（Debian/Ubuntu 系），dnf/yum 为尽力支持。
 - 初始化向导在取消或中断时，远端正在执行的包安装命令可能仍会在后台完成；非 systemd 系统重启后需要手动运行 `~/.vnc/lumina-start.sh`。
 - 账号密码 SSH 隧道由应用内的 `ssh2` 库实现（支持密码认证，也支持私钥），与密钥模式调用的系统 `ssh` 相互独立。
+- 远程资源监控目前面向 Linux 远端（读取 `/proc/stat`、`/proc/meminfo`、`df` 和 `/proc/loadavg`），需要连接具备可用的 SSH 访问；磁盘统计针对根分区 `/`。
+- 快速连接（未保存为连接）和演示桌面不会采集远程资源；保存连接后可在编辑器中配置独立 SSH 监控，或直接启用 SSH 隧道自动复用其配置。
 
 ## 开发与测试
 
@@ -198,9 +201,10 @@ npm run test:demo          # 演示流程端到端测试（20 项）
 npm run test:full          # 模拟 VNC 服务：认证/输入/多标签/全屏/导入导出（31 项）
 npm run test:reconnect     # 断线自动重连、SSH 错误提示（7 项）
 npm run test:x509          # 本地模拟 X509Plain 服务器：SNI/CA/认证失败重试/探测（15 项）
+npm run test:monitor       # 模拟 SSH 服务器：远程资源监控采集与面板显示（5 项）
 npm run test:provision     # 一键初始化远程桌面端到端测试（需要可 SSH 登录的测试目标）
 npm run test:packaged      # 已安装的打包版本冒烟测试（3 项，需先 install-local.sh）
-npm test                   # 前四项串行执行（共 73 项）
+npm test                   # 前五项串行执行（共 78 项）
 npm run mock-vnc -- --port 5901 --auth vnc --fail-first
 ```
 
@@ -228,6 +232,7 @@ lumina-vnc/
 │   ├── vencrypt-bridge.cjs    # VeNCrypt X509Plain TLS 卸载与认证桥接
 │   ├── ssh.cjs                # OpenSSH 密钥/agent 隧道管理
 │   ├── ssh-forward.cjs        # 应用内 ssh2 密码认证隧道转发
+│   ├── monitor.cjs            # 只读 SSH 远程资源监控（CPU / 内存 / 磁盘 / 负载）
 │   ├── provision.cjs          # 一键初始化：远程检测、安装 TigerVNC 与桌面、systemd、保存连接
 │   ├── diagnostics.cjs        # VNC 握手指南/延迟/X509Plain TLS 探测
 │   ├── demo-server.cjs        # 内置演示服务 + 测试模拟 RFB 服务

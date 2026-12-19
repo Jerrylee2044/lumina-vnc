@@ -15,6 +15,18 @@ export interface SshConfig {
   clearPassword?: boolean;
 }
 
+export interface MonitorConfig {
+  enabled: boolean;
+  host: string;
+  port: number;
+  user: string;
+  keyPath: string;
+  authMode?: 'key' | 'password';
+  hasPassword?: boolean;
+  password?: string;
+  clearPassword?: boolean;
+}
+
 export interface Connection {
   id: string;
   name: string;
@@ -33,6 +45,7 @@ export interface Connection {
   qualityLevel: number;
   compressionLevel: number;
   ssh: SshConfig;
+  monitor: MonitorConfig;
   securityMode: SecurityMode;
   caCertPath: string;
   hasPassword: boolean;
@@ -59,6 +72,7 @@ export interface ConnectionInput {
   qualityLevel: number;
   compressionLevel: number;
   ssh: SshConfig;
+  monitor?: MonitorConfig;
   securityMode: SecurityMode;
   caCertPath: string;
   password?: string;
@@ -140,6 +154,24 @@ export interface ProxyStats {
   totalRx: number;
   totalTx: number;
   elapsedMs: number;
+}
+
+export interface RemoteMonitorStats {
+  monitorId: string;
+  connectionId: string | null;
+  status: 'ok' | 'error';
+  at: number;
+  error?: string;
+  cpuPercent?: number;
+  memTotal?: number;
+  memUsed?: number;
+  memPercent?: number;
+  diskTotal?: number;
+  diskUsed?: number;
+  diskPercent?: number;
+  load1?: number | null;
+  load5?: number | null;
+  load15?: number | null;
 }
 
 export interface ProbeSecurityType {
@@ -247,6 +279,11 @@ export interface LuminaApi {
     onClosed: (cb: (event: ProxyClosedEvent) => void) => () => void;
     onTls: (cb: (event: { proxyId: string; protocol: string; cipher: string; subject: string }) => void) => () => void;
     onSshClosed: (cb: (event: { tunnelId: string; code: number | null; message: string }) => void) => () => void;
+  };
+  monitor: {
+    start: (connectionId: string) => Promise<{ monitorId: string; intervalMs: number }>;
+    stop: (monitorId: string) => Promise<{ stopped: boolean }>;
+    onStats: (cb: (stats: RemoteMonitorStats) => void) => () => void;
   };
   diagnostics: {
     probe: (options: {

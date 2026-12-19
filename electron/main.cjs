@@ -5,6 +5,7 @@ const { Store } = require('./store.cjs');
 const { ProxyManager } = require('./proxy.cjs');
 const { SshTunnelManager } = require('./ssh.cjs');
 const { SshForwardManager } = require('./ssh-forward.cjs');
+const { RemoteMonitorManager } = require('./monitor.cjs');
 const { Provisioner } = require('./provision.cjs');
 const { probe } = require('./diagnostics.cjs');
 const { DemoVncServer } = require('./demo-server.cjs');
@@ -26,6 +27,7 @@ let store = null;
 let proxyManager = null;
 let sshManager = null;
 let forwardManager = null;
+let monitorManager = null;
 let provisioner = null;
 let demoServer = null;
 let pendingQuickTarget = null;
@@ -319,6 +321,13 @@ function registerIpc() {
     return result;
   });
 
+  register('monitor:start', async (_event, connectionId) => {
+    const config = store.getMonitorConfig(String(connectionId || ''));
+    if (!config) throw new Error('未配置远程资源监控：请在连接编辑器中启用 SSH 监控或 SSH 隧道');
+    return monitorManager.start(config);
+  });
+  register('monitor:stop', (_event, monitorId) => monitorManager.stop(monitorId));
+
   register('provision:run', (_event, options) => provisioner.run(options || {}));
   register('provision:cancel', (_event, jobId) => provisioner.cancel(jobId));
 }
@@ -349,6 +358,9 @@ function wireEvents() {
     sendToRenderer(channel, payload);
   });
   forwardManager = new SshForwardManager((channel, payload) => {
+    sendToRenderer(channel, payload);
+  });
+  monitorManager = new RemoteMonitorManager((channel, payload) => {
     sendToRenderer(channel, payload);
   });
   provisioner = new Provisioner({
@@ -402,6 +414,9 @@ app.on('before-quit', () => {
   } catch {}
   try {
     forwardManager?.closeAll();
+  } catch {}
+  try {
+    monitorManager?.closeAll();
   } catch {}
   try {
     demoServer?.close();

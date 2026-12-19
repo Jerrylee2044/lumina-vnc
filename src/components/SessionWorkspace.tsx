@@ -7,14 +7,17 @@ import {
   ChevronDown,
   ClipboardPaste,
   Copy,
+  Cpu,
   Eye,
   EyeOff,
   Gauge,
+  HardDrive,
   Info,
   Keyboard,
   Loader2,
   Lock,
   Maximize2,
+  MemoryStick,
   Minimize2,
   Monitor,
   MonitorUp,
@@ -35,7 +38,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import type { Connection, ProxyStats, Session, Settings, ViewMode } from '../types';
+import type { Connection, ProxyStats, RemoteMonitorStats, Session, Settings, ViewMode } from '../types';
 import {
   endpointLabel,
   errorMessage,
@@ -66,6 +69,7 @@ interface SessionWorkspaceProps {
   onConnectionUpdated: (conn: Connection) => void;
   onNotify: (message: string, kind?: 'info' | 'success' | 'error', duration?: number) => void;
   onSaveAsConnection?: (session: Session) => void;
+  onConfigureMonitor?: (connectionId: string) => void;
   reconnectSignal?: number;
 }
 
@@ -145,6 +149,7 @@ export function SessionWorkspace({
   onConnectionUpdated,
   onNotify,
   onSaveAsConnection,
+  onConfigureMonitor,
   reconnectSignal = 0,
 }: SessionWorkspaceProps) {
   const latestRef = useLatest({
@@ -196,6 +201,8 @@ export function SessionWorkspace({
   const [connectNonce, setConnectNonce] = useState(0);
   const [authReq, setAuthReq] = useState<AuthRequest | null>(null);
   const [stats, setStats] = useState<ProxyStats | null>(null);
+  const [monitorStats, setMonitorStats] = useState<RemoteMonitorStats | null>(null);
+  const monitorIdRef = useRef<string | null>(null);
   const [rxHistory, setRxHistory] = useState<number[]>([]);
   const [tlsInfo, setTlsInfo] = useState<TlsInfo | null>(null);
   const [panelOpen, setPanelOpen] = useState(() => typeof window === 'undefined' || window.innerWidth > 1180);
@@ -286,6 +293,10 @@ export function SessionWorkspace({
       if (info.proxyId !== proxyIdRef.current) return;
       setTlsInfo({ protocol: info.protocol, cipher: info.cipher, subject: info.subject });
     });
+    const offMonitor = window.lumina.monitor.onStats((incoming) => {
+      if (incoming.monitorId !== monitorIdRef.current) return;
+      setMonitorStats(incoming);
+    });
     const offClosed = window.lumina.vnc.onClosed((event) => {
       if (event.proxyId !== proxyIdRef.current) return;
       proxyClosedRef.current = event;
@@ -315,6 +326,7 @@ export function SessionWorkspace({
     return () => {
       offStats();
       offTls();
+      offMonitor();
       offClosed();
     };
   }, [latestRef, recordHistory]);
@@ -1096,6 +1108,45 @@ export function SessionWorkspace({
   /* ----------------------------- derived ----------------------------- */
 
   const isConnected = session.status === 'connected';
+
+  useEffect(() => {
+    if (!isConnected || session.isDemo || !session.connectionId) {
+      setMonitorStats(null);
+      return;
+    }
+    const connectionId = session.connectionId;
+    let cancelled = false;
+    let monitorId: string | null = null;
+    setMonitorStats(null);
+    window.lumina.monitor
+      .start(connectionId)
+      .then((res) => {
+        if (cancelled) {
+          window.lumina.monitor.stop(res.monitorId).catch(() => {});
+          return;
+        }
+        monitorId = res.monitorId;
+        monitorIdRef.current = res.monitorId;
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setMonitorStats({
+          monitorId: '',
+          connectionId,
+          status: 'error',
+          at: Date.now(),
+          error: errorMessage(err),
+        });
+      });
+    return () => {
+      cancelled = true;
+      const current = monitorId || monitorIdRef.current;
+      if (current) {
+        window.lumina.monitor.stop(current).catch(() => {});
+        if (monitorIdRef.current === current) monitorIdRef.current = null;
+      }
+    };
+  }, [isConnected, session.isDemo, session.connectionId]);
   const isBusy = session.status === 'connecting' || session.status === 'reconnecting' || session.status === 'auth';
   const isError = session.status === 'error' || session.status === 'disconnected';
   const zoomText =
@@ -1546,6 +1597,91 @@ export function SessionWorkspace({
                   <span>累计接收 {formatBytes(stats?.totalRx || 0)}</span>
                   <span>累计发送 {formatBytes(stats?.totalTx || 0)}</span>
                 </div>
+                {!session.isDemo && (
+                  <div className="sp-resource">
+                    <div className="sp-resource-head">
+                      <span>远程资源</span>
+                      {monitorStats?.status === 'ok' && monitorStats.load1 != null && (
+                        <em className="mono" title="1 / 5 / 15 分钟平均负载">
+                          负载 {monitorStats.load1.toFixed(2)} · {(monitorStats.load5 ?? 0).toFixed(2)} · {(monitorStats.load15 ?? 0).toFixed(2)}
+                        </em>
+                      )}
+                    </div>
+                    {!session.connectionId ? (
+                      <div className="sp-resource-hint">快速连接会话未关联已保存连接，保存为常用连接并配置 SSH 监控后可查看远端资源。</div>
+                    ) : monitorStats?.status === 'error' ? (
+                      <div className="sp-resource-error">
+                        <span>{monitorStats.error || '无法采集远程资源'}</span>
+                        {onConfigureMonitor && (
+                          <button className="sp-link" onClick={() => onConfigureMonitor(session.connectionId!)}>
+                            配置监控
+                          </button>
+                        )}
+                      </div>
+                    ) : monitorStats?.status === 'ok' ? (
+                      <div className="sp-res-list">
+                        <div className="sp-res-item">
+                          <div className="sp-res-top">
+                            <span>
+                              <Cpu size={12} /> CPU
+                            </span>
+                            <strong className={monitorStats.cpuPercent != null && monitorStats.cpuPercent >= 85 ? 'hot' : ''}>
+                              {Math.round(monitorStats.cpuPercent ?? 0)}%
+                            </strong>
+                          </div>
+                          <div className="sp-res-bar">
+                            <span
+                              className={monitorStats.cpuPercent != null && monitorStats.cpuPercent >= 85 ? 'hot' : ''}
+                              style={{ width: `${Math.max(0, Math.min(100, monitorStats.cpuPercent ?? 0))}%` }}
+                            />
+                          </div>
+                        </div>
+                        <div className="sp-res-item">
+                          <div className="sp-res-top">
+                            <span>
+                              <MemoryStick size={12} /> 内存
+                            </span>
+                            <strong className={monitorStats.memPercent != null && monitorStats.memPercent >= 85 ? 'hot' : ''}>
+                              {Math.round(monitorStats.memPercent ?? 0)}%
+                            </strong>
+                          </div>
+                          <div className="sp-res-bar">
+                            <span
+                              className={monitorStats.memPercent != null && monitorStats.memPercent >= 85 ? 'hot' : ''}
+                              style={{ width: `${Math.max(0, Math.min(100, monitorStats.memPercent ?? 0))}%` }}
+                            />
+                          </div>
+                          <div className="sp-res-sub mono">
+                            {formatBytes(monitorStats.memUsed || 0)} / {formatBytes(monitorStats.memTotal || 0)}
+                          </div>
+                        </div>
+                        <div className="sp-res-item">
+                          <div className="sp-res-top">
+                            <span>
+                              <HardDrive size={12} /> 硬盘
+                            </span>
+                            <strong className={monitorStats.diskPercent != null && monitorStats.diskPercent >= 85 ? 'hot' : ''}>
+                              {Math.round(monitorStats.diskPercent ?? 0)}%
+                            </strong>
+                          </div>
+                          <div className="sp-res-bar">
+                            <span
+                              className={monitorStats.diskPercent != null && monitorStats.diskPercent >= 85 ? 'hot' : ''}
+                              style={{ width: `${Math.max(0, Math.min(100, monitorStats.diskPercent ?? 0))}%` }}
+                            />
+                          </div>
+                          <div className="sp-res-sub mono">
+                            {formatBytes(monitorStats.diskUsed || 0)} / {formatBytes(monitorStats.diskTotal || 0)}
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="sp-resource-hint">
+                        <Loader2 size={12} className="spin" /> 正在通过 SSH 采集远端资源…
+                      </div>
+                    )}
+                  </div>
+                )}
               </section>
 
               <section className="sp-section">
