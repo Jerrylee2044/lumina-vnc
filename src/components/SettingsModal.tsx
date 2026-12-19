@@ -128,7 +128,7 @@ export function SettingsModal({
             <img src="./icon.png" alt="" />
             <div>
               <strong>Lumina VNC</strong>
-              <span>版本 {appInfo?.version || '1.0.0'}</span>
+              <span>版本 {appInfo?.version || '1.0.1'}</span>
             </div>
           </div>
         </nav>
@@ -469,7 +469,7 @@ export function SettingsModal({
               <div className="about-grid">
                 <div>
                   <span>Lumina VNC</span>
-                  <strong>v{appInfo?.version || '1.0.0'}</strong>
+                  <strong>v{appInfo?.version || '1.0.1'}</strong>
                 </div>
                 <div>
                   <span>Electron</span>

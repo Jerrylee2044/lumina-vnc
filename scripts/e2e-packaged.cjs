@@ -3,6 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const root = path.resolve(__dirname, '..');
+const pkg = require('../package.json');
 fs.mkdirSync(path.join(root, 'test-artifacts'), { recursive: true });
 const exe = path.join(os.homedir(), '.local/opt/lumina-vnc/lumina-vnc');
 const results = [];
@@ -23,7 +24,7 @@ const check = (name, cond, extra = '') => { results.push({ name, ok: !!cond }); 
   page.on('pageerror', (e) => errors.push(e.message));
   await page.waitForTimeout(1200);
   const info = await page.evaluate(() => window.lumina.app.info());
-  check('packaged app boots and exposes IPC', Boolean(info && info.version === '1.0.0'), `version ${info?.version} · electron ${info?.electron}`);
+  check('packaged app boots and exposes IPC', Boolean(info && info.version === pkg.version), `version ${info?.version} · electron ${info?.electron}`);
   await page.screenshot({ path: path.join(root, 'test-artifacts', 'packaged-home.png') });
   await page.locator('.hero-links button', { hasText: '体验演示桌面' }).click();
   await page.waitForFunction(() => {

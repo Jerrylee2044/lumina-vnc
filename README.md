@@ -7,7 +7,7 @@
 ![Electron](https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white)
 ![noVNC](https://img.shields.io/badge/noVNC-1.7-6c63ff.svg)
-![Version](https://img.shields.io/badge/version-1.0.0-8b7bff.svg)
+![Version](https://img.shields.io/badge/version-1.0.1-8b7bff.svg)
 
 Lumina VNC 是一款基于 **Electron + React + noVNC** 的现代 VNC 远程桌面客户端。它把命令行工具的强大能力装进一个精致、顺手的桌面应用：多标签会话、X509Plain/TLS、SSH 隧道、一键初始化远程桌面、远程资源监控、灵活缩放与画质控制、剪贴板同步、全分辨率截图、WebM 会话录制、命令面板与主题系统。
 
@@ -194,8 +194,8 @@ npm run dist:dir          # 生成 release/linux-unpacked
 ### 构建 Debian 安装包
 
 ```bash
-npm run dist:deb          # 生成 release/Lumina-VNC-1.0.0-amd64.deb
-sudo dpkg -i release/Lumina-VNC-1.0.0-amd64.deb
+npm run dist:deb          # 生成 release/Lumina-VNC-1.0.1-amd64.deb
+sudo dpkg -i release/Lumina-VNC-1.0.1-amd64.deb
 ```
 
 Debian/Ubuntu 系也可直接从 GitHub Releases 下载 `.deb` 安装包。
@@ -212,7 +212,7 @@ Debian/Ubuntu 系也可直接从 GitHub Releases 下载 `.deb` 安装包。
 ./scripts/uninstall-local.sh
 ```
 
-> 打包便携版 AppImage：`npm run dist`，产物位于 `release/Lumina-VNC-1.0.0-x86_64.AppImage`；Debian 安装包使用 `npm run dist:deb`（需要网络下载 electron-builder 的打包工具）。
+> 打包便携版 AppImage：`npm run dist`，产物位于 `release/Lumina-VNC-1.0.1-x86_64.AppImage`；Debian 安装包使用 `npm run dist:deb`（需要网络下载 electron-builder 的打包工具）。
 
 ## 快速上手
 
