@@ -11,6 +11,16 @@ const { probe } = require('./diagnostics.cjs');
 const { DemoVncServer } = require('./demo-server.cjs');
 
 app.setName('Lumina VNC');
+
+// Keep transient stream/socket read errors from surfacing Electron's fatal
+// main-process error dialog; log them so the session can recover or report.
+process.on('uncaughtException', (err) => {
+  console.error('[uncaughtException]', (err && err.stack) || err);
+});
+process.on('unhandledRejection', (reason) => {
+  console.error('[unhandledRejection]', reason);
+});
+
 const userDataOverride = process.env.LUMINA_USER_DATA;
 const userDataDir = userDataOverride
   ? path.resolve(userDataOverride)

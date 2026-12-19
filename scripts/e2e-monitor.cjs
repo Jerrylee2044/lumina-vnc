@@ -96,15 +96,25 @@ const MOCK_METRICS = [
   const resource = await page.evaluate(() => {
     const w = document.querySelector('.session-workspace.active');
     return {
-      head: w.querySelector('.sp-resource-head')?.innerText.replace(/\n/g, ' ') || '',
+      head: w.querySelector('.sp-load')?.innerText.replace(/\n/g, ' ') || '',
+      title: [...w.querySelectorAll('.sp-section-head .sp-section-toggle')].map((e) => e.textContent.trim()).find((t) => t === '远程资源') || '',
+      subsections: [...w.querySelectorAll('.sp-subsection')].map((e) => e.querySelector('.sp-sub-toggle')?.textContent.trim()),
       items: [...w.querySelectorAll('.sp-res-item')].map((e) => e.innerText.replace(/\n/g, ' | ')),
       bars: [...w.querySelectorAll('.sp-res-bar span')].map((e) => e.style.width),
     };
   });
   console.log('resource:', JSON.stringify(resource));
+  check('remote resources is a top-level section', resource.title === '远程资源', resource.title);
+  check('live traffic and CPU / memory / disk are nested subsections', resource.subsections.includes('实时流量') && resource.subsections.includes('CPU') && resource.subsections.includes('内存') && resource.subsections.includes('硬盘'), JSON.stringify(resource.subsections));
   check('remote resource section shows CPU / memory / disk', resource.items.length === 3 && resource.items.some((t) => t.includes('CPU') && t.includes('20%')) && resource.items.some((t) => t.includes('内存') && t.includes('75%')) && resource.items.some((t) => t.includes('硬盘') && t.includes('40%')), resource.items.join(' ; '));
   check('resource bars reflect percentages', resource.bars.length === 3 && resource.bars.some((w) => w.startsWith('20')) && resource.bars.some((w) => w.startsWith('75')) && resource.bars.some((w) => w.startsWith('40')), resource.bars.join(', '));
   check('remote load average displayed', resource.head.includes('负载 0.50 · 0.40 · 0.30'), resource.head);
+  const cpuSection = page.locator('.session-workspace.active .sp-subsection', { hasText: 'CPU' }).first();
+  await cpuSection.locator('.sp-sub-collapse').click();
+  await page.waitForTimeout(200);
+  const cpuCollapsed = await cpuSection.evaluate((el) => ({ cls: el.classList.contains('collapsed'), bars: el.querySelectorAll('.sp-res-bar').length, text: el.innerText.replace(/\n/g, ' | ') }));
+  check('resource sub-item collapses leaving its summary', cpuCollapsed.cls && cpuCollapsed.bars === 0 && cpuCollapsed.text.includes('CPU') && cpuCollapsed.text.includes('20%'), cpuCollapsed.text);
+  await cpuSection.locator('.sp-sub-collapse').click();
   await page.screenshot({ path: path.join(art, 'monitor-session.png') });
 
   check('no unexpected console/page errors', errors.length === 0, errors.slice(0, 2).join(' | '));

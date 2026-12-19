@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import RFB from '@novnc/novnc';
 import {
   Activity,
@@ -84,6 +84,119 @@ const QUALITY_PRESETS = [
   { label: '均衡', desc: '推荐设置', q: 6, c: 2 },
   { label: '高清', desc: '画质优先', q: 9, c: 1 },
 ];
+
+type PanelSectionId =
+  | 'info'
+  | 'resources'
+  | 'traffic'
+  | 'cpu'
+  | 'mem'
+  | 'disk'
+  | 'keys'
+  | 'clipboard'
+  | 'tips';
+
+const PANEL_SECTIONS_KEY = 'lumina.panel.collapsedSections';
+
+const DEFAULT_PANEL_SECTIONS: Record<PanelSectionId, boolean> = {
+  info: false,
+  resources: false,
+  traffic: false,
+  cpu: false,
+  mem: false,
+  disk: false,
+  keys: false,
+  clipboard: false,
+  tips: false,
+};
+
+function loadCollapsedSections(): Record<PanelSectionId, boolean> {
+  if (typeof window === 'undefined') return { ...DEFAULT_PANEL_SECTIONS };
+  try {
+    const raw = window.localStorage.getItem(PANEL_SECTIONS_KEY);
+    if (!raw) return { ...DEFAULT_PANEL_SECTIONS };
+    const parsed = JSON.parse(raw);
+    return {
+      info: Boolean(parsed?.info),
+      resources: Boolean(parsed?.resources),
+      traffic: Boolean(parsed?.traffic),
+      cpu: Boolean(parsed?.cpu),
+      mem: Boolean(parsed?.mem),
+      disk: Boolean(parsed?.disk),
+      keys: Boolean(parsed?.keys),
+      clipboard: Boolean(parsed?.clipboard),
+      tips: Boolean(parsed?.tips),
+    };
+  } catch {
+    return { ...DEFAULT_PANEL_SECTIONS };
+  }
+}
+
+function PanelSubHead({
+  icon,
+  title,
+  value,
+  collapsed,
+  onToggle,
+}: {
+  icon: ReactNode;
+  title: string;
+  value?: ReactNode;
+  collapsed: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <div className="sp-sub-head">
+      <button type="button" className="sp-sub-toggle" onClick={onToggle} aria-expanded={!collapsed}>
+        {icon}
+        <span>{title}</span>
+      </button>
+      {value}
+      <button
+        type="button"
+        className="sp-sub-collapse"
+        onClick={onToggle}
+        aria-label={collapsed ? `展开${title}` : `收起${title}`}
+        data-tooltip={collapsed ? '展开' : '收起'}
+      >
+        <ChevronDown size={13} />
+      </button>
+    </div>
+  );
+}
+
+function PanelSectionHead({
+  icon,
+  title,
+  collapsed,
+  onToggle,
+  action,
+}: {
+  icon: ReactNode;
+  title: string;
+  collapsed: boolean;
+  onToggle: () => void;
+  action?: ReactNode;
+}) {
+  return (
+    <h4 className="sp-section-head">
+      <button type="button" className="sp-section-toggle" onClick={onToggle} aria-expanded={!collapsed}>
+        {icon}
+        <span>{title}</span>
+      </button>
+      {action}
+      <button
+        type="button"
+        className="sp-collapse-btn"
+        onClick={onToggle}
+        aria-label={collapsed ? `展开${title}` : `收起${title}`}
+        data-tooltip={collapsed ? '展开' : '收起'}
+      >
+        <ChevronDown size={14} />
+      </button>
+    </h4>
+  );
+}
 
 function timestampSlug(): string {
   const d = new Date();
@@ -206,6 +319,16 @@ export function SessionWorkspace({
   const [rxHistory, setRxHistory] = useState<number[]>([]);
   const [tlsInfo, setTlsInfo] = useState<TlsInfo | null>(null);
   const [panelOpen, setPanelOpen] = useState(() => typeof window === 'undefined' || window.innerWidth > 1180);
+  const [collapsedSections, setCollapsedSections] = useState<Record<PanelSectionId, boolean>>(loadCollapsedSections);
+  const toggleSection = useCallback((id: PanelSectionId) => {
+    setCollapsedSections((prev) => {
+      const next = { ...prev, [id]: !prev[id] };
+      try {
+        window.localStorage.setItem(PANEL_SECTIONS_KEY, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
   const [qualityOpen, setQualityOpen] = useState(false);
   const qualityRef = useRef<HTMLDivElement>(null);
   const [effectiveZoom, setEffectiveZoom] = useState<number | null>(null);
@@ -1482,10 +1605,14 @@ export function SessionWorkspace({
         {panelOpen && (
           <aside className="session-panel">
             <div className="sp-scroll">
-              <section className="sp-section">
-                <h4>
-                  <Server size={13} /> 连接信息
-                </h4>
+              <section className={`sp-section ${collapsedSections.info ? 'collapsed' : ''}`}>
+                <PanelSectionHead
+                  icon={<Server size={13} />}
+                  title="连接信息"
+                  collapsed={collapsedSections.info}
+                  onToggle={() => toggleSection('info')}
+                />
+                {!collapsedSections.info && (
                 <div className="sp-kv">
                   <div>
                     <span>状态</span>
@@ -1560,134 +1687,177 @@ export function SessionWorkspace({
                     </div>
                   )}
                 </div>
+                )}
               </section>
 
-              <section className="sp-section">
-                <h4>
-                  <Activity size={13} /> 实时流量
-                </h4>
-                <div className="sp-traffic">
-                  <div className="sp-traffic-card">
-                    <span>
-                      <Wifi size={12} /> 下行
-                    </span>
-                    <strong>{formatRate(stats?.rxRate || 0)}</strong>
-                  </div>
-                  <div className="sp-traffic-card">
-                    <span>
-                      <Gauge size={12} /> 上行
-                    </span>
-                    <strong>{formatRate(stats?.txRate || 0)}</strong>
-                  </div>
-                </div>
-                <div className="sp-spark">
-                  <svg viewBox={`0 0 ${rxSparkline.width} ${rxSparkline.height}`} preserveAspectRatio="none">
-                    <defs>
-                      <linearGradient id={`rxg-${session.id}`} x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="var(--accent-solid)" stopOpacity="0.4" />
-                        <stop offset="100%" stopColor="var(--accent-solid)" stopOpacity="0" />
-                      </linearGradient>
-                    </defs>
-                    <path d={rxSparkline.area} fill={`url(#rxg-${session.id})`} />
-                    <path d={rxSparkline.line} fill="none" stroke="var(--accent-1)" strokeWidth="1.8" strokeLinejoin="round" />
-                  </svg>
-                  <span>实时下行速率（最近 48 秒）</span>
-                </div>
-                <div className="sp-total">
-                  <span>累计接收 {formatBytes(stats?.totalRx || 0)}</span>
-                  <span>累计发送 {formatBytes(stats?.totalTx || 0)}</span>
-                </div>
-                {!session.isDemo && (
-                  <div className="sp-resource">
-                    <div className="sp-resource-head">
-                      <span>远程资源</span>
-                      {monitorStats?.status === 'ok' && monitorStats.load1 != null && (
-                        <em className="mono" title="1 / 5 / 15 分钟平均负载">
-                          负载 {monitorStats.load1.toFixed(2)} · {(monitorStats.load5 ?? 0).toFixed(2)} · {(monitorStats.load15 ?? 0).toFixed(2)}
-                        </em>
+              <section className={`sp-section ${collapsedSections.resources ? 'collapsed' : ''}`}>
+                <PanelSectionHead
+                  icon={<Activity size={13} />}
+                  title="远程资源"
+                  collapsed={collapsedSections.resources}
+                  onToggle={() => toggleSection('resources')}
+                  action={
+                    !collapsedSections.resources && monitorStats?.status === 'ok' && monitorStats.load1 != null ? (
+                      <em className="sp-load mono" title="1 / 5 / 15 分钟平均负载">
+                        负载 {monitorStats.load1.toFixed(2)} · {(monitorStats.load5 ?? 0).toFixed(2)} · {(monitorStats.load15 ?? 0).toFixed(2)}
+                      </em>
+                    ) : undefined
+                  }
+                />
+                {!collapsedSections.resources && (
+                  <div className="sp-tree">
+                    <div className={`sp-subsection ${collapsedSections.traffic ? 'collapsed' : ''}`}>
+                      <PanelSubHead
+                        icon={<Wifi size={12} />}
+                        title="实时流量"
+                        collapsed={collapsedSections.traffic}
+                        onToggle={() => toggleSection('traffic')}
+                      />
+                      {!collapsedSections.traffic && (
+                        <div className="sp-sub-body">
+                          <div className="sp-traffic">
+                            <div className="sp-traffic-card">
+                              <span>
+                                <Wifi size={12} /> 下行
+                              </span>
+                              <strong>{formatRate(stats?.rxRate || 0)}</strong>
+                            </div>
+                            <div className="sp-traffic-card">
+                              <span>
+                                <Gauge size={12} /> 上行
+                              </span>
+                              <strong>{formatRate(stats?.txRate || 0)}</strong>
+                            </div>
+                          </div>
+                          <div className="sp-spark">
+                            <svg viewBox={`0 0 ${rxSparkline.width} ${rxSparkline.height}`} preserveAspectRatio="none">
+                              <defs>
+                                <linearGradient id={`rxg-${session.id}`} x1="0" y1="0" x2="0" y2="1">
+                                  <stop offset="0%" stopColor="var(--accent-solid)" stopOpacity="0.4" />
+                                  <stop offset="100%" stopColor="var(--accent-solid)" stopOpacity="0" />
+                                </linearGradient>
+                              </defs>
+                              <path d={rxSparkline.area} fill={`url(#rxg-${session.id})`} />
+                              <path d={rxSparkline.line} fill="none" stroke="var(--accent-1)" strokeWidth="1.8" strokeLinejoin="round" />
+                            </svg>
+                            <span>实时下行速率（最近 48 秒）</span>
+                          </div>
+                          <div className="sp-total">
+                            <span>累计接收 {formatBytes(stats?.totalRx || 0)}</span>
+                            <span>累计发送 {formatBytes(stats?.totalTx || 0)}</span>
+                          </div>
+                        </div>
                       )}
                     </div>
-                    {!session.connectionId ? (
-                      <div className="sp-resource-hint">快速连接会话未关联已保存连接，保存为常用连接并配置 SSH 监控后可查看远端资源。</div>
-                    ) : monitorStats?.status === 'error' ? (
-                      <div className="sp-resource-error">
-                        <span>{monitorStats.error || '无法采集远程资源'}</span>
-                        {onConfigureMonitor && (
-                          <button className="sp-link" onClick={() => onConfigureMonitor(session.connectionId!)}>
-                            配置监控
-                          </button>
-                        )}
-                      </div>
-                    ) : monitorStats?.status === 'ok' ? (
-                      <div className="sp-res-list">
-                        <div className="sp-res-item">
-                          <div className="sp-res-top">
-                            <span>
-                              <Cpu size={12} /> CPU
-                            </span>
-                            <strong className={monitorStats.cpuPercent != null && monitorStats.cpuPercent >= 85 ? 'hot' : ''}>
-                              {Math.round(monitorStats.cpuPercent ?? 0)}%
-                            </strong>
-                          </div>
-                          <div className="sp-res-bar">
-                            <span
-                              className={monitorStats.cpuPercent != null && monitorStats.cpuPercent >= 85 ? 'hot' : ''}
-                              style={{ width: `${Math.max(0, Math.min(100, monitorStats.cpuPercent ?? 0))}%` }}
-                            />
-                          </div>
+
+                    {!session.isDemo &&
+                      (!session.connectionId ? (
+                        <div className="sp-resource-hint">快速连接会话未关联已保存连接，保存为常用连接并配置 SSH 监控后可查看远端资源。</div>
+                      ) : monitorStats?.status === 'error' ? (
+                        <div className="sp-resource-error">
+                          <span>{monitorStats.error || '无法采集远程资源'}</span>
+                          {onConfigureMonitor && (
+                            <button className="sp-link" onClick={() => onConfigureMonitor(session.connectionId!)}>
+                              配置监控
+                            </button>
+                          )}
                         </div>
-                        <div className="sp-res-item">
-                          <div className="sp-res-top">
-                            <span>
-                              <MemoryStick size={12} /> 内存
-                            </span>
-                            <strong className={monitorStats.memPercent != null && monitorStats.memPercent >= 85 ? 'hot' : ''}>
-                              {Math.round(monitorStats.memPercent ?? 0)}%
-                            </strong>
-                          </div>
-                          <div className="sp-res-bar">
-                            <span
-                              className={monitorStats.memPercent != null && monitorStats.memPercent >= 85 ? 'hot' : ''}
-                              style={{ width: `${Math.max(0, Math.min(100, monitorStats.memPercent ?? 0))}%` }}
+                      ) : monitorStats?.status === 'ok' ? (
+                        <>
+                          <div className={`sp-subsection sp-res-item ${collapsedSections.cpu ? 'collapsed' : ''}`}>
+                            <PanelSubHead
+                              icon={<Cpu size={12} />}
+                              title="CPU"
+                              value={
+                                <strong className={monitorStats.cpuPercent != null && monitorStats.cpuPercent >= 85 ? 'hot' : ''}>
+                                  {Math.round(monitorStats.cpuPercent ?? 0)}%
+                                </strong>
+                              }
+                              collapsed={collapsedSections.cpu}
+                              onToggle={() => toggleSection('cpu')}
                             />
+                            {!collapsedSections.cpu && (
+                              <div className="sp-sub-body">
+                                <div className="sp-res-bar">
+                                  <span
+                                    className={monitorStats.cpuPercent != null && monitorStats.cpuPercent >= 85 ? 'hot' : ''}
+                                    style={{ width: `${Math.max(0, Math.min(100, monitorStats.cpuPercent ?? 0))}%` }}
+                                  />
+                                </div>
+                              </div>
+                            )}
                           </div>
-                          <div className="sp-res-sub mono">
-                            {formatBytes(monitorStats.memUsed || 0)} / {formatBytes(monitorStats.memTotal || 0)}
-                          </div>
-                        </div>
-                        <div className="sp-res-item">
-                          <div className="sp-res-top">
-                            <span>
-                              <HardDrive size={12} /> 硬盘
-                            </span>
-                            <strong className={monitorStats.diskPercent != null && monitorStats.diskPercent >= 85 ? 'hot' : ''}>
-                              {Math.round(monitorStats.diskPercent ?? 0)}%
-                            </strong>
-                          </div>
-                          <div className="sp-res-bar">
-                            <span
-                              className={monitorStats.diskPercent != null && monitorStats.diskPercent >= 85 ? 'hot' : ''}
-                              style={{ width: `${Math.max(0, Math.min(100, monitorStats.diskPercent ?? 0))}%` }}
+                          <div className={`sp-subsection sp-res-item ${collapsedSections.mem ? 'collapsed' : ''}`}>
+                            <PanelSubHead
+                              icon={<MemoryStick size={12} />}
+                              title="内存"
+                              value={
+                                <strong className={monitorStats.memPercent != null && monitorStats.memPercent >= 85 ? 'hot' : ''}>
+                                  {Math.round(monitorStats.memPercent ?? 0)}%
+                                </strong>
+                              }
+                              collapsed={collapsedSections.mem}
+                              onToggle={() => toggleSection('mem')}
                             />
+                            {!collapsedSections.mem && (
+                              <div className="sp-sub-body">
+                                <div className="sp-res-bar">
+                                  <span
+                                    className={monitorStats.memPercent != null && monitorStats.memPercent >= 85 ? 'hot' : ''}
+                                    style={{ width: `${Math.max(0, Math.min(100, monitorStats.memPercent ?? 0))}%` }}
+                                  />
+                                </div>
+                                <div className="sp-res-sub mono">
+                                  {formatBytes(monitorStats.memUsed || 0)} / {formatBytes(monitorStats.memTotal || 0)}
+                                </div>
+                              </div>
+                            )}
                           </div>
-                          <div className="sp-res-sub mono">
-                            {formatBytes(monitorStats.diskUsed || 0)} / {formatBytes(monitorStats.diskTotal || 0)}
+                          <div className={`sp-subsection sp-res-item ${collapsedSections.disk ? 'collapsed' : ''}`}>
+                            <PanelSubHead
+                              icon={<HardDrive size={12} />}
+                              title="硬盘"
+                              value={
+                                <strong className={monitorStats.diskPercent != null && monitorStats.diskPercent >= 85 ? 'hot' : ''}>
+                                  {Math.round(monitorStats.diskPercent ?? 0)}%
+                                </strong>
+                              }
+                              collapsed={collapsedSections.disk}
+                              onToggle={() => toggleSection('disk')}
+                            />
+                            {!collapsedSections.disk && (
+                              <div className="sp-sub-body">
+                                <div className="sp-res-bar">
+                                  <span
+                                    className={monitorStats.diskPercent != null && monitorStats.diskPercent >= 85 ? 'hot' : ''}
+                                    style={{ width: `${Math.max(0, Math.min(100, monitorStats.diskPercent ?? 0))}%` }}
+                                  />
+                                </div>
+                                <div className="sp-res-sub mono">
+                                  {formatBytes(monitorStats.diskUsed || 0)} / {formatBytes(monitorStats.diskTotal || 0)}
+                                </div>
+                              </div>
+                            )}
                           </div>
+                        </>
+                      ) : (
+                        <div className="sp-resource-hint">
+                          <Loader2 size={12} className="spin" /> 正在通过 SSH 采集远端资源…
                         </div>
-                      </div>
-                    ) : (
-                      <div className="sp-resource-hint">
-                        <Loader2 size={12} className="spin" /> 正在通过 SSH 采集远端资源…
-                      </div>
-                    )}
+                      ))}
                   </div>
                 )}
               </section>
 
-              <section className="sp-section">
-                <h4>
-                  <Keyboard size={13} /> 发送特殊按键
-                </h4>
+              <section className={`sp-section ${collapsedSections.keys ? 'collapsed' : ''}`}>
+                <PanelSectionHead
+                  icon={<Keyboard size={13} />}
+                  title="发送特殊按键"
+                  collapsed={collapsedSections.keys}
+                  onToggle={() => toggleSection('keys')}
+                />
+                {!collapsedSections.keys && (
+                <>
                 <button className="special-key primary" onClick={sendCtrlAltDel} disabled={!isConnected || session.viewOnly}>
                   <span>Ctrl + Alt + Del</span>
                   <em>系统安全选项</em>
@@ -1705,16 +1875,26 @@ export function SessionWorkspace({
                     </button>
                   ))}
                 </div>
+                </>
+                )}
               </section>
 
-              <section className="sp-section">
-                <h4>
-                  <ClipboardPaste size={13} /> 剪贴板
-                  <button className="sp-link" onClick={sendClipboard} disabled={!isConnected}>
-                    发送本机
-                  </button>
-                </h4>
-                {clipboardHistory.length === 0 ? (
+              <section className={`sp-section ${collapsedSections.clipboard ? 'collapsed' : ''}`}>
+                <PanelSectionHead
+                  icon={<ClipboardPaste size={13} />}
+                  title="剪贴板"
+                  collapsed={collapsedSections.clipboard}
+                  onToggle={() => toggleSection('clipboard')}
+                  action={
+                    !collapsedSections.clipboard ? (
+                      <button className="sp-link" onClick={sendClipboard} disabled={!isConnected}>
+                        发送本机
+                      </button>
+                    ) : undefined
+                  }
+                />
+                {!collapsedSections.clipboard &&
+                (clipboardHistory.length === 0 ? (
                   <p className="sp-hint">远程复制的文本会出现在这里；点击工具栏剪贴板按钮可把本机文本发送到远程。</p>
                 ) : (
                   <div className="clip-list">
@@ -1750,7 +1930,7 @@ export function SessionWorkspace({
                       </div>
                     ))}
                   </div>
-                )}
+                ))}
               </section>
 
               {!session.connectionId && !session.isDemo && onSaveAsConnection && (
@@ -1761,15 +1941,20 @@ export function SessionWorkspace({
                 </section>
               )}
 
-              <section className="sp-section sp-tips">
-                <h4>
-                  <Info size={13} /> 操作提示
-                </h4>
+              <section className={`sp-section sp-tips ${collapsedSections.tips ? 'collapsed' : ''}`}>
+                <PanelSectionHead
+                  icon={<Info size={13} />}
+                  title="操作提示"
+                  collapsed={collapsedSections.tips}
+                  onToggle={() => toggleSection('tips')}
+                />
+                {!collapsedSections.tips && (
                 <ul>
                   <li>点击画面即可让键盘输入发送到远程主机。</li>
                   <li>在“原始比例”或自定义缩放下，可滚动画面查看超出区域。</li>
                   <li>录制会保存为 WebM 文件，包含完整分辨率画面。</li>
                 </ul>
+                )}
               </section>
             </div>
           </aside>

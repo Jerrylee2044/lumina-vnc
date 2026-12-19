@@ -38,6 +38,39 @@ const check = (name, cond, extra = '') => {
   await page.waitForTimeout(900);
   check('demo connects and renders', (await page.locator('.session-live').first().innerText()).includes('已连接'));
 
+  // Collapsible side panel sections
+  const collapseBtnCount = await page.locator('.session-workspace.active .session-panel .sp-collapse-btn').count();
+  check('all side panel sections have collapse buttons', collapseBtnCount === 5, `${collapseBtnCount} buttons`);
+  const infoSection = page.locator('.session-workspace.active .sp-section', { hasText: '连接信息' }).first();
+  await infoSection.locator('.sp-collapse-btn').click();
+  await page.waitForTimeout(200);
+  const infoCollapsed = await infoSection.evaluate((el) => ({ cls: el.classList.contains('collapsed'), kv: el.querySelectorAll('.sp-kv').length, expanded: el.querySelector('.sp-section-toggle')?.getAttribute('aria-expanded') }));
+  check('side panel section collapses via button', infoCollapsed.cls && infoCollapsed.kv === 0 && infoCollapsed.expanded === 'false', JSON.stringify(infoCollapsed));
+  const resourcesSection = page.locator('.session-workspace.active .sp-section', { hasText: '远程资源' }).first();
+  await resourcesSection.locator('.sp-collapse-btn').click();
+  await page.waitForTimeout(200);
+  const resourcesCollapsed = await resourcesSection.evaluate((el) => ({ cls: el.classList.contains('collapsed'), tree: el.querySelectorAll('.sp-tree').length, sub: el.querySelectorAll('.sp-subsection').length }));
+  check('remote resources top-level section collapses all children', resourcesCollapsed.cls && resourcesCollapsed.tree === 0 && resourcesCollapsed.sub === 0, JSON.stringify(resourcesCollapsed));
+  await resourcesSection.locator('.sp-collapse-btn').click();
+  await page.waitForTimeout(200);
+  const nestedCount = await resourcesSection.locator('.sp-subsection').count();
+  check('live traffic and resources are nested under remote resources', nestedCount === 1, `${nestedCount} nested subsections (demo has no host metrics)`);
+  const trafficSection = resourcesSection.locator('.sp-subsection', { hasText: '实时流量' }).first();
+  await trafficSection.locator('.sp-sub-collapse').click();
+  await page.waitForTimeout(200);
+  const trafficCollapsed = await trafficSection.evaluate((el) => ({ cls: el.classList.contains('collapsed'), traffic: el.querySelectorAll('.sp-traffic').length, host: el.querySelector('.sp-sub-head')?.textContent || '' }));
+  check('collapsing live traffic hides traffic widgets', trafficCollapsed.cls && trafficCollapsed.traffic === 0 && trafficCollapsed.host.includes('实时流量'), JSON.stringify(trafficCollapsed));
+  await trafficSection.locator('.sp-sub-collapse').click();
+  await infoSection.locator('.sp-collapse-btn').click();
+  await page.waitForTimeout(200);
+  const panelRestored = await page.evaluate(() => {
+    const sections = [...document.querySelectorAll('.session-workspace.active .sp-section')];
+    const subsections = [...document.querySelectorAll('.session-workspace.active .sp-subsection')];
+    const stored = JSON.parse(localStorage.getItem('lumina.panel.collapsedSections') || '{}');
+    return { collapsed: sections.filter((el) => el.classList.contains('collapsed')).length, subCollapsed: subsections.filter((el) => el.classList.contains('collapsed')).length, traffic: document.querySelectorAll('.session-workspace.active .sp-traffic').length, stored };
+  });
+  check('side panel sections expand again and remember state', panelRestored.collapsed === 0 && panelRestored.subCollapsed === 0 && panelRestored.traffic === 1 && panelRestored.stored?.info === false && panelRestored.stored?.traffic === false && panelRestored.stored?.resources === false, JSON.stringify(panelRestored));
+
   // Scale 1:1
   await page.locator('.session-workspace.active .session-scale button').nth(1).click();
   await page.waitForTimeout(450);
