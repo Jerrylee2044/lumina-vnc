@@ -1206,30 +1206,20 @@
   min-height: 22px;
 }
 
-.sp-sub-toggle {
+.sp-sub-title {
   flex: 1;
   min-width: 0;
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 1px 0;
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
   font-size: 11px;
   font-weight: 600;
-  text-align: left;
-  cursor: pointer;
-  transition: color 0.15s;
+  color: var(--muted);
 }
 
-.sp-sub-toggle > svg {
+.sp-sub-title > svg {
   color: var(--accent-1);
   flex-shrink: 0;
-}
-
-.sp-sub-toggle:hover {
-  color: var(--text);
 }
 
 .sp-sub-head strong {
@@ -1241,33 +1231,6 @@
 
 .sp-sub-head strong.hot {
   color: var(--danger, #ff6b6b);
-}
-
-.sp-sub-collapse {
-  width: 20px;
-  height: 20px;
-  margin-right: -3px;
-  border-radius: 6px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  color: var(--faint);
-  background: transparent;
-  transition: color 0.15s, background 0.15s;
-}
-
-.sp-sub-collapse:hover {
-  color: var(--text);
-  background: var(--surface-hover);
-}
-
-.sp-sub-collapse svg {
-  transition: transform 0.2s var(--ease);
-}
-
-.sp-subsection.collapsed .sp-sub-collapse svg {
-  transform: rotate(-90deg);
 }
 
 .sp-sub-body {

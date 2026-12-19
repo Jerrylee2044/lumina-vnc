@@ -38,9 +38,9 @@ const check = (name, cond, extra = '') => {
   await page.waitForTimeout(900);
   check('demo connects and renders', (await page.locator('.session-live').first().innerText()).includes('已连接'));
 
-  // Collapsible side panel sections
+  // Collapsible side panel sections (only top-level sections collapse)
   const collapseBtnCount = await page.locator('.session-workspace.active .session-panel .sp-collapse-btn').count();
-  check('all side panel sections have collapse buttons', collapseBtnCount === 5, `${collapseBtnCount} buttons`);
+  check('all top-level side panel sections have collapse buttons', collapseBtnCount === 5, `${collapseBtnCount} buttons`);
   const infoSection = page.locator('.session-workspace.active .sp-section', { hasText: '连接信息' }).first();
   await infoSection.locator('.sp-collapse-btn').click();
   await page.waitForTimeout(200);
@@ -53,23 +53,21 @@ const check = (name, cond, extra = '') => {
   check('remote resources top-level section collapses all children', resourcesCollapsed.cls && resourcesCollapsed.tree === 0 && resourcesCollapsed.sub === 0, JSON.stringify(resourcesCollapsed));
   await resourcesSection.locator('.sp-collapse-btn').click();
   await page.waitForTimeout(200);
-  const nestedCount = await resourcesSection.locator('.sp-subsection').count();
-  check('live traffic and resources are nested under remote resources', nestedCount === 1, `${nestedCount} nested subsections (demo has no host metrics)`);
-  const trafficSection = resourcesSection.locator('.sp-subsection', { hasText: '实时流量' }).first();
-  await trafficSection.locator('.sp-sub-collapse').click();
-  await page.waitForTimeout(200);
-  const trafficCollapsed = await trafficSection.evaluate((el) => ({ cls: el.classList.contains('collapsed'), traffic: el.querySelectorAll('.sp-traffic').length, host: el.querySelector('.sp-sub-head')?.textContent || '' }));
-  check('collapsing live traffic hides traffic widgets', trafficCollapsed.cls && trafficCollapsed.traffic === 0 && trafficCollapsed.host.includes('实时流量'), JSON.stringify(trafficCollapsed));
-  await trafficSection.locator('.sp-sub-collapse').click();
+  const nested = await resourcesSection.evaluate((el) => ({
+    count: el.querySelectorAll('.sp-subsection').length,
+    titles: [...el.querySelectorAll('.sp-sub-title')].map((n) => n.textContent.trim()),
+    buttons: el.querySelectorAll('.sp-subsection button').length,
+    traffic: el.querySelectorAll('.sp-traffic').length,
+  }));
+  check('live traffic is nested under remote resources without its own collapse button', nested.count === 1 && nested.titles.includes('实时流量') && nested.buttons === 0 && nested.traffic === 1, JSON.stringify(nested));
   await infoSection.locator('.sp-collapse-btn').click();
   await page.waitForTimeout(200);
   const panelRestored = await page.evaluate(() => {
     const sections = [...document.querySelectorAll('.session-workspace.active .sp-section')];
-    const subsections = [...document.querySelectorAll('.session-workspace.active .sp-subsection')];
     const stored = JSON.parse(localStorage.getItem('lumina.panel.collapsedSections') || '{}');
-    return { collapsed: sections.filter((el) => el.classList.contains('collapsed')).length, subCollapsed: subsections.filter((el) => el.classList.contains('collapsed')).length, traffic: document.querySelectorAll('.session-workspace.active .sp-traffic').length, stored };
+    return { collapsed: sections.filter((el) => el.classList.contains('collapsed')).length, traffic: document.querySelectorAll('.session-workspace.active .sp-traffic').length, stored };
   });
-  check('side panel sections expand again and remember state', panelRestored.collapsed === 0 && panelRestored.subCollapsed === 0 && panelRestored.traffic === 1 && panelRestored.stored?.info === false && panelRestored.stored?.traffic === false && panelRestored.stored?.resources === false, JSON.stringify(panelRestored));
+  check('side panel sections expand again and remember state', panelRestored.collapsed === 0 && panelRestored.traffic === 1 && panelRestored.stored?.info === false && panelRestored.stored?.resources === false, JSON.stringify(panelRestored));
 
   // Scale 1:1
   await page.locator('.session-workspace.active .session-scale button').nth(1).click();
