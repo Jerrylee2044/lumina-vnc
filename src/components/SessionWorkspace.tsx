@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import RFB from '@novnc/novnc';
+import Guacamole from 'guacamole-common-js';
 import {
   Activity,
   Camera,
@@ -234,6 +235,43 @@ function applyScaleTo(client: any, mode: ViewMode, zoom: number): 'unsupported' 
   return null;
 }
 
+function friendlyRdpError(message: string): string {
+  const text = String(message || '').trim();
+  if (!text) return 'RDP 连接失败';
+  if (/wrong security type|refused connection|unable to connect|connection refused|errc?connect/i.test(text)) {
+    return '无法连接 RDP 服务：请检查主机地址、端口（默认 3389）以及 Windows 是否已启用远程桌面。';
+  }
+  if (/authentication|logon|logon failed|credentials|password|access denied|invalid user/i.test(text)) {
+    return 'RDP 认证失败：请检查 Windows 用户名、密码与域名设置。';
+  }
+  if (/certificate|tls|ssl/i.test(text)) {
+    return `RDP TLS 连接失败：${text}`;
+  }
+  return `RDP 连接失败：${text}`;
+}
+
+function applyRdpScale(display: any, host: HTMLElement | null, mode: ViewMode, zoom: number): number | null {
+  if (!display || !host) return null;
+  try {
+    const width = Number(display.getWidth?.()) || 0;
+    const height = Number(display.getHeight?.()) || 0;
+    if (!width || !height) return null;
+    let scale = 1;
+    if (mode === 'fit' || mode === 'remote') {
+      const availW = host.clientWidth || width;
+      const availH = host.clientHeight || height;
+      scale = Math.min(availW / width, availH / height);
+      scale = Math.min(4, Math.max(0.1, scale));
+    } else if (mode === 'custom') {
+      scale = Math.min(4, Math.max(0.25, zoom / 100));
+    }
+    display.scale(scale);
+    return Math.round(scale * 100);
+  } catch {
+    return null;
+  }
+}
+
 function useLatest<T>(value: T) {
   const ref = useRef(value);
   ref.current = value;
@@ -276,6 +314,11 @@ export function SessionWorkspace({
 
   const targetRef = useRef<HTMLDivElement>(null);
   const rfbRef = useRef<any>(null);
+  const rdpClientRef = useRef<any>(null);
+  const rdpDisplayRef = useRef<any>(null);
+  const rdpTunnelRef = useRef<any>(null);
+  const rdpHostRef = useRef<HTMLDivElement | null>(null);
+  const rdpScaleRef = useRef<(() => void) | null>(null);
   const proxyIdRef = useRef<string | null>(null);
   const attemptRef = useRef(0);
   const manualRef = useRef(false);
@@ -449,6 +492,7 @@ export function SessionWorkspace({
   /* ----------------------------- connect lifecycle ----------------------------- */
 
   useEffect(() => {
+    if (sessionRef.current.protocol === 'rdp') return;
     const attempt = ++attemptRef.current;
     let cancelled = false;
     manualRef.current = false;
@@ -761,6 +805,260 @@ export function SessionWorkspace({
     };
   }, [connectNonce, latestRef, recordHistory, scheduleReconnect]);
 
+  /* ----------------------------- RDP connect lifecycle ----------------------------- */
+
+  useEffect(() => {
+    if (session.protocol !== 'rdp') return;
+    const attempt = ++attemptRef.current;
+    let cancelled = false;
+    manualRef.current = false;
+    securityHandledRef.current = false;
+    authFailedRef.current = false;
+    fatalRef.current = false;
+    proxyClosedRef.current = null;
+
+    const isFresh = freshRef.current;
+    freshRef.current = false;
+    if (isFresh) {
+      startedAtRef.current = null;
+      connectedOnceRef.current = false;
+      historyRecordedRef.current = false;
+      pendingSaveRef.current = null;
+    }
+
+    const s = sessionRef.current;
+    const retrying = reconnectCountRef.current > 0;
+    latestRef.current.onUpdate({
+      status: retrying ? 'reconnecting' : 'connecting',
+      error: retrying
+        ? `正在重新连接（${reconnectCountRef.current}/${settingsRef.current.autoReconnectAttempts}）…`
+        : '',
+      ...(isFresh ? { width: 0, height: 0, rfbVersion: '', desktopName: s.name } : {}),
+    });
+    setAuthReq(null);
+    setTlsInfo(null);
+    setStats(null);
+    setRxHistory([]);
+    setEffectiveZoom(null);
+    setMonitorStats(null);
+
+    let rdpId: string | null = null;
+    let client: any = null;
+    let tunnel: any = null;
+    let display: any = null;
+    let host: HTMLDivElement | null = null;
+    let displayEl: HTMLElement | null = null;
+    let mouse: any = null;
+    let keyboard: any = null;
+    let resizeObserver: ResizeObserver | null = null;
+    let lastError = '';
+
+    const focusHandler = () => {
+      try {
+        displayEl?.focus({ preventScroll: true });
+      } catch {}
+    };
+
+    const disconnectRdp = () => {
+      try {
+        if (mouse) mouse.onmousedown = mouse.onmouseup = mouse.onmousemove = null;
+      } catch {}
+      try {
+        if (keyboard) {
+          keyboard.onkeydown = null;
+          keyboard.onkeyup = null;
+        }
+      } catch {}
+      try {
+        resizeObserver?.disconnect();
+      } catch {}
+      try {
+        if (displayEl) displayEl.removeEventListener('mousedown', focusHandler);
+      } catch {}
+      if (client) {
+        try {
+          client.onstatechange = null;
+          client.onerror = null;
+          client.onclipboard = null;
+          client.disconnect();
+        } catch {}
+      }
+      if (tunnel) {
+        try {
+          tunnel.disconnect();
+        } catch {}
+      }
+      if (rdpId) {
+        window.lumina.rdp.close(rdpId).catch(() => {});
+        if (rdpClientRef.current === client) rdpClientRef.current = null;
+        rdpId = null;
+      }
+      if (rdpDisplayRef.current === display) rdpDisplayRef.current = null;
+      if (rdpTunnelRef.current === tunnel) rdpTunnelRef.current = null;
+      if (rdpHostRef.current === host) rdpHostRef.current = null;
+      rdpScaleRef.current = null;
+      if (targetRef.current) targetRef.current.innerHTML = '';
+    };
+
+    (async () => {
+      try {
+        const target = targetRef.current;
+        if (!target) return;
+        if (!s.connectionId) throw new Error('RDP 连接需要先保存为常用连接并填写主机、用户名与密码');
+        const opened = await window.lumina.rdp.open({
+          connectionId: s.connectionId,
+          width: target.clientWidth || 1280,
+          height: target.clientHeight || 800,
+        });
+        if (cancelled) {
+          window.lumina.rdp.close(opened.rdpId).catch(() => {});
+          return;
+        }
+        rdpId = opened.rdpId;
+        tunnel = new Guacamole.WebSocketTunnel(opened.wsUrl);
+        client = new Guacamole.Client(tunnel);
+        rdpTunnelRef.current = tunnel;
+        rdpClientRef.current = client;
+        display = client.getDisplay();
+        rdpDisplayRef.current = display;
+        displayEl = display.getElement();
+        const displayElement = displayEl as HTMLElement;
+
+        target.innerHTML = '';
+        host = document.createElement('div');
+        host.className = 'rdp-host';
+        const inner = document.createElement('div');
+        inner.className = 'rdp-scroll-inner';
+        inner.appendChild(displayElement);
+        host.appendChild(inner);
+        target.appendChild(host);
+        rdpHostRef.current = host;
+        displayElement.tabIndex = 0;
+        displayElement.style.outline = 'none';
+
+        const applyScale = () => {
+          const pct = applyRdpScale(display, host, sessionRef.current.scaleMode, sessionRef.current.zoom);
+          if (pct !== null) setEffectiveZoom(pct);
+        };
+        rdpScaleRef.current = applyScale;
+        applyScale();
+
+        resizeObserver = new ResizeObserver(() => applyScale());
+        resizeObserver.observe(host);
+
+        display.onresize = (w: number, h: number) => {
+          if (cancelled) return;
+          latestRef.current.onUpdate({ width: w, height: h });
+          applyScale();
+        };
+
+        mouse = new Guacamole.Mouse(displayElement);
+        const sendMouse = (state: any) => {
+          if (sessionRef.current.viewOnly || sessionRef.current.status !== 'connected') return;
+          try {
+            client.sendMouseState(state, true);
+          } catch {}
+        };
+        mouse.onmousedown = mouse.onmouseup = mouse.onmousemove = sendMouse;
+        displayElement.addEventListener('mousedown', focusHandler);
+
+        keyboard = new Guacamole.Keyboard(displayElement);
+        keyboard.onkeydown = (keysym: number) => {
+          if (sessionRef.current.viewOnly || sessionRef.current.status !== 'connected') return false;
+          try {
+            client.sendKeyEvent(true, keysym);
+          } catch {}
+          return false;
+        };
+        keyboard.onkeyup = (keysym: number) => {
+          if (sessionRef.current.viewOnly || sessionRef.current.status !== 'connected') return false;
+          try {
+            client.sendKeyEvent(false, keysym);
+          } catch {}
+          return false;
+        };
+
+        client.onclipboard = (stream: any, mimetype: string) => {
+          if (!/^text\//i.test(String(mimetype || ''))) return;
+          try {
+            const reader = new Guacamole.StringReader(stream);
+            let text = '';
+            reader.ontext = (chunk: string) => {
+              text += chunk;
+            };
+            reader.onend = () => {
+              if (!text) return;
+              window.lumina.clipboard
+                .writeText(text)
+                .then(() => {
+                  latestRef.current.onNotify('已同步远程剪贴板到本机', 'info');
+                  setClipboardHistory((prev) => [text, ...prev.filter((t) => t !== text)].slice(0, 12));
+                })
+                .catch(() => {});
+            };
+          } catch {}
+        };
+
+        client.onerror = (status: any) => {
+          lastError = friendlyRdpError(status?.message || '');
+        };
+
+        tunnel.onerror = (status: any) => {
+          lastError = friendlyRdpError(status?.message || lastError || 'RDP 连接已断开');
+          if (cancelled) return;
+          scheduleReconnect(lastError);
+        };
+
+        client.onstatechange = (state: number) => {
+          if (cancelled || attempt !== attemptRef.current) return;
+          if (state === Guacamole.Client.State.CONNECTED) {
+            connectedOnceRef.current = true;
+            reconnectCountRef.current = 0;
+            if (!startedAtRef.current) startedAtRef.current = Date.now();
+            historyRecordedRef.current = false;
+            latestRef.current.onUpdate({
+              status: 'connected',
+              error: '',
+              width: display.getWidth() || 0,
+              height: display.getHeight() || 0,
+              desktopName: sessionRef.current.name,
+              rfbVersion: '',
+              startedAt: startedAtRef.current,
+            });
+            applyScale();
+            try {
+              displayElement.focus({ preventScroll: true });
+            } catch {}
+            const cur = sessionRef.current;
+            if (cur.connectionId) {
+              window.lumina.connections
+                .touch(cur.connectionId)
+                .then((updated) => {
+                  if (updated) latestRef.current.onConnectionUpdated(updated);
+                })
+                .catch(() => {});
+            }
+          } else if (state === Guacamole.Client.State.DISCONNECTED) {
+            if (manualRef.current) return;
+            scheduleReconnect(lastError || 'RDP 会话已断开');
+          }
+        };
+
+        client.connect('');
+      } catch (err) {
+        if (!cancelled) scheduleReconnect(errorMessage(err));
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      manualRef.current = true;
+      const wasConnected = connectedOnceRef.current && !historyRecordedRef.current;
+      disconnectRdp();
+      if (wasConnected) recordHistory('disconnected', '');
+    };
+  }, [session.protocol, connectNonce, latestRef, recordHistory, scheduleReconnect]);
+
   /* ----------------------------- unmount cleanup ----------------------------- */
 
   useEffect(() => {
@@ -801,6 +1099,10 @@ export function SessionWorkspace({
   }, [session.qualityLevel, session.compressionLevel]);
 
   useEffect(() => {
+    if (session.protocol === 'rdp') {
+      const timer = window.setTimeout(() => rdpScaleRef.current?.(), 30);
+      return () => window.clearTimeout(timer);
+    }
     const client = rfbRef.current;
     if (!client) return;
     const result = applyScaleTo(client, session.scaleMode, session.zoom);
@@ -814,7 +1116,7 @@ export function SessionWorkspace({
       if (zoom !== null) setEffectiveZoom(zoom);
     }, 80);
     return () => window.clearTimeout(timer);
-  }, [session.scaleMode, session.zoom, onUpdate, onNotify]);
+  }, [session.protocol, session.scaleMode, session.zoom, onUpdate, onNotify]);
 
   useEffect(() => {
     const onVisibility = () => setDocumentVisible(!document.hidden);
@@ -823,6 +1125,7 @@ export function SessionWorkspace({
   }, []);
 
   useEffect(() => {
+    if (session.protocol === 'rdp') return;
     if (session.status !== 'connected' || !foregroundRef.current) return;
     const id = window.setInterval(() => {
       if (!foregroundRef.current) return;
@@ -830,7 +1133,7 @@ export function SessionWorkspace({
       if (z !== null) setEffectiveZoom((prev) => (prev === z ? prev : z));
     }, 800);
     return () => window.clearInterval(id);
-  }, [session.status, active, documentVisible]);
+  }, [session.protocol, session.status, active, documentVisible]);
 
   useEffect(() => {
     if (!qualityOpen) return;
@@ -867,6 +1170,19 @@ export function SessionWorkspace({
     if (!active) return;
     const timer = window.setTimeout(() => {
       window.dispatchEvent(new Event('resize'));
+      if (sessionRef.current.protocol === 'rdp') {
+        rdpScaleRef.current?.();
+        const rdpEl = rdpDisplayRef.current?.getElement?.() as HTMLElement | undefined;
+        if (rdpEl && sessionRef.current.status === 'connected' && !authReq) {
+          const activeEl = document.activeElement as HTMLElement | null;
+          if (!activeEl || !activeEl.closest?.('.rdp-host')) {
+            try {
+              rdpEl.focus?.({ preventScroll: true });
+            } catch {}
+          }
+        }
+        return;
+      }
       const c = rfbRef.current;
       if (c) {
         applyScaleTo(c, sessionRef.current.scaleMode, sessionRef.current.zoom);
@@ -900,25 +1216,35 @@ export function SessionWorkspace({
       const s = sessionRef.current;
       const c = rfbRef.current;
       let base: number;
-      if (s.scaleMode === 'fit') base = readEffectiveZoom(c) ?? 100;
+      if (s.scaleMode === 'fit') base = (s.protocol === 'rdp' ? effectiveZoom : readEffectiveZoom(c)) ?? 100;
       else if (s.scaleMode === 'custom') base = s.zoom;
       else base = 100;
       const next = Math.min(400, Math.max(25, Math.round((base + delta) / 5) * 5));
       latestRef.current.onUpdate({ scaleMode: 'custom', zoom: next });
     },
-    [latestRef]
+    [latestRef, effectiveZoom]
   );
 
   const sendClipboard = useCallback(async () => {
-    const client = rfbRef.current;
-    if (!client || sessionRef.current.status !== 'connected') return;
+    const s = sessionRef.current;
+    if (s.status !== 'connected') return;
+    const rfb = rfbRef.current;
+    const rdp = rdpClientRef.current;
+    if (s.protocol === 'rdp' ? !rdp : !rfb) return;
     try {
       const text = await window.lumina.clipboard.readText();
       if (!text) {
         latestRef.current.onNotify('本机剪贴板为空', 'info');
         return;
       }
-      client.clipboardPasteFrom(text);
+      if (s.protocol === 'rdp') {
+        const stream = rdp.createClipboardStream('text/plain');
+        const writer = new Guacamole.StringWriter(stream);
+        writer.sendText(text);
+        writer.sendEnd();
+      } else {
+        rfb.clipboardPasteFrom(text);
+      }
       setClipboardHistory((prev) => [text, ...prev.filter((t) => t !== text)].slice(0, 12));
       latestRef.current.onNotify('已把本机剪贴板发送到远程，请在远程按 Ctrl+V 粘贴', 'success', 4200);
     } catch (err) {
@@ -928,10 +1254,17 @@ export function SessionWorkspace({
 
   const takeScreenshot = useCallback(async () => {
     const client = rfbRef.current;
-    if (!client) return;
+    const rdpDisplay = rdpDisplayRef.current;
+    if (sessionRef.current.protocol === 'rdp' ? !rdpDisplay : !client) return;
     try {
-      const backbuffer = client._display?._backbuffer;
-      const canvas: HTMLCanvasElement | null = backbuffer || client._canvas;
+      let canvas: HTMLCanvasElement | null = null;
+      if (sessionRef.current.protocol === 'rdp') {
+        const layer = rdpDisplay?.getDefaultLayer?.();
+        canvas = layer?.toCanvas?.() || layer?.getCanvas?.() || null;
+      } else {
+        const backbuffer = client._display?._backbuffer;
+        canvas = backbuffer || client._canvas;
+      }
       if (!canvas || !canvas.width || !canvas.height) {
         latestRef.current.onNotify('当前没有可截取的画面', 'error');
         return;
@@ -965,7 +1298,9 @@ export function SessionWorkspace({
 
   const startRecording = useCallback(async () => {
     const client = rfbRef.current;
-    const source: HTMLCanvasElement | null = client?._canvas || null;
+    const rdpLayer = rdpDisplayRef.current?.getDefaultLayer?.();
+    const source: HTMLCanvasElement | null =
+      sessionRef.current.protocol === 'rdp' ? rdpLayer?.getCanvas?.() || null : client?._canvas || null;
     if (!source || !source.width || !source.height || typeof HTMLCanvasElement.prototype.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
       latestRef.current.onNotify('当前环境不支持画面录制', 'error');
       return;
@@ -1078,29 +1413,57 @@ export function SessionWorkspace({
     else startRecording();
   }, [recording, startRecording, stopRecording]);
 
+  const sendRdpKey = useCallback((fn: (client: any) => void) => {
+    const client = rdpClientRef.current;
+    if (!client) return false;
+    try {
+      fn(client);
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
   const sendCtrlAltDel = useCallback(() => {
-    const client = rfbRef.current;
-    if (!client || sessionRef.current.status !== 'connected') return;
+    if (sessionRef.current.status !== 'connected') return;
     if (sessionRef.current.viewOnly) {
       latestRef.current.onNotify('仅查看模式下无法发送按键', 'info');
       return;
     }
+    if (sessionRef.current.protocol === 'rdp') {
+      sendRdpKey((client) => {
+        const keys = [0xffe3, 0xffe9, 0xffff];
+        for (const key of keys) client.sendKeyEvent(true, key);
+        for (let i = keys.length - 1; i >= 0; i -= 1) client.sendKeyEvent(false, keys[i]);
+      });
+      return;
+    }
+    const client = rfbRef.current;
+    if (!client) return;
     try {
       client.sendCtrlAltDel();
     } catch {}
-  }, [latestRef]);
+  }, [latestRef, sendRdpKey]);
 
   const sendSpecialChord = useCallback((chord: typeof VNC_KEYS.tab[]) => {
-    const client = rfbRef.current;
-    if (!client || sessionRef.current.status !== 'connected') return;
+    if (sessionRef.current.status !== 'connected') return;
     if (sessionRef.current.viewOnly) {
       latestRef.current.onNotify('仅查看模式下无法发送按键', 'info');
       return;
     }
+    if (sessionRef.current.protocol === 'rdp') {
+      sendRdpKey((client) => {
+        for (const key of chord) client.sendKeyEvent(true, key.keysym);
+        for (let i = chord.length - 1; i >= 0; i -= 1) client.sendKeyEvent(false, chord[i].keysym);
+      });
+      return;
+    }
+    const client = rfbRef.current;
+    if (!client) return;
     try {
       sendChord((keysym, code, down) => client.sendKey(keysym, code, down), chord);
     } catch {}
-  }, [latestRef]);
+  }, [latestRef, sendRdpKey]);
 
   const manualReconnect = useCallback(() => {
     if (reconnectTimerRef.current) {
@@ -1241,7 +1604,7 @@ export function SessionWorkspace({
   foregroundRef.current = foreground;
 
   useEffect(() => {
-    if (!isConnected || !foreground || session.isDemo || !session.connectionId) {
+    if (session.protocol === 'rdp' || !isConnected || !foreground || session.isDemo || !session.connectionId) {
       setMonitorStats(null);
       return;
     }
@@ -1277,7 +1640,7 @@ export function SessionWorkspace({
         if (monitorIdRef.current === current) monitorIdRef.current = null;
       }
     };
-  }, [isConnected, foreground, session.isDemo, session.connectionId]);
+  }, [session.protocol, isConnected, foreground, session.isDemo, session.connectionId]);
   const isBusy = session.status === 'connecting' || session.status === 'reconnecting' || session.status === 'auth';
   const isError = session.status === 'error' || session.status === 'disconnected';
   const zoomText =
@@ -1323,12 +1686,17 @@ export function SessionWorkspace({
               <div className="session-title-row">
                 <h2 title={session.name}>{session.name}</h2>
                 {session.isDemo && <span className="badge badge-accent">演示</span>}
-                {session.ssh.enabled && !session.isDemo && (
+                {session.protocol === 'rdp' && !session.isDemo && (
+                  <span className="badge badge-accent">
+                    <Monitor size={10} /> RDP
+                  </span>
+                )}
+                {session.protocol !== 'rdp' && session.ssh.enabled && !session.isDemo && (
                   <span className="badge badge-accent">
                     <ShieldCheck size={10} /> SSH
                   </span>
                 )}
-                {session.securityMode === 'x509plain' && !session.isDemo && (
+                {session.protocol !== 'rdp' && session.securityMode === 'x509plain' && !session.isDemo && (
                   <span className="badge badge-success">
                     <Lock size={10} /> X509Plain
                   </span>
@@ -1381,8 +1749,12 @@ export function SessionWorkspace({
                     <ShieldCheck size={12} /> TLS {tlsInfo.protocol.replace(/^TLSv?/i, '')}
                   </span>
                 )}
-                <span className="stage-chip mono">↓ {formatRate(stats?.rxRate || 0)}</span>
-                <span className="stage-chip mono">↑ {formatRate(stats?.txRate || 0)}</span>
+                {session.protocol !== 'rdp' && (
+                  <>
+                    <span className="stage-chip mono">↓ {formatRate(stats?.rxRate || 0)}</span>
+                    <span className="stage-chip mono">↑ {formatRate(stats?.txRate || 0)}</span>
+                  </>
+                )}
                 <span className="stage-chip mono">
                   <ElapsedClock
                     startedAt={session.startedAt || startedAtRef.current || 0}
@@ -1421,18 +1793,21 @@ export function SessionWorkspace({
                 <Square size={12} />
                 <span>1:1</span>
               </button>
-              <button
-                className={session.scaleMode === 'remote' ? 'active' : ''}
-                onClick={() => setScaleMode('remote')}
-                data-tooltip="远程自适应分辨率"
-              >
-                <MonitorUp size={14} />
-                <span>自适应</span>
-              </button>
+              {session.protocol !== 'rdp' && (
+                <button
+                  className={session.scaleMode === 'remote' ? 'active' : ''}
+                  onClick={() => setScaleMode('remote')}
+                  data-tooltip="远程自适应分辨率"
+                >
+                  <MonitorUp size={14} />
+                  <span>自适应</span>
+                </button>
+              )}
             </div>
 
             <div className="header-sep" />
 
+            {session.protocol !== 'rdp' && (
             <div className="quality-wrap" ref={qualityRef}>
               <button
                 className={`header-pill-btn ${qualityOpen ? 'active' : ''}`}
@@ -1495,6 +1870,8 @@ export function SessionWorkspace({
               )}
             </div>
 
+            )}
+
             <button className="icon-btn" onClick={sendClipboard} data-tooltip="发送本机剪贴板 (Ctrl+Shift+V)">
               <ClipboardPaste size={16} />
             </button>
@@ -1547,7 +1924,7 @@ export function SessionWorkspace({
                   </div>
                   <h3>{session.status === 'disconnected' ? '会话已断开' : '无法连接到远程桌面'}</h3>
                   <p className="stage-message-desc">{session.error || '连接已断开，你可以重新连接。'}</p>
-                  {session.securityMode === 'auto' && !session.isDemo && (
+                  {session.protocol !== 'rdp' && session.securityMode === 'auto' && !session.isDemo && (
                     <p className="stage-message-hint">
                       提示：部分 TigerVNC 服务器只提供 X509Plain（TLS + 用户名密码）。可在「编辑连接 → 身份验证与安全」选择
                       X509Plain 并填写 CA 证书路径。
@@ -1661,21 +2038,24 @@ export function SessionWorkspace({
                   <div>
                     <span>协议</span>
                     <strong className="mono">
-                      {session.rfbVersion ? `RFB ${session.rfbVersion}` : '—'}
-                      {tlsInfo ? ` · TLS ${tlsInfo.protocol.replace(/^TLSv?/i, '')}` : ''}
+                      {session.protocol === 'rdp'
+                        ? 'RDP'
+                        : `${session.rfbVersion ? `RFB ${session.rfbVersion}` : '—'}${tlsInfo ? ` · TLS ${tlsInfo.protocol.replace(/^TLSv?/i, '')}` : ''}`}
                     </strong>
                   </div>
                   <div>
                     <span>安全模式</span>
                     <strong>
-                      {session.isDemo
-                        ? '本地演示'
-                        : session.securityMode === 'x509plain'
-                          ? 'X509Plain（TLS）'
-                          : '自动协商'}
+                      {session.protocol === 'rdp'
+                        ? `Windows 远程桌面 · ${session.rdp?.security === 'any' || !session.rdp?.security ? '自动协商' : session.rdp.security.toUpperCase()}`
+                        : session.isDemo
+                          ? '本地演示'
+                          : session.securityMode === 'x509plain'
+                            ? 'X509Plain（TLS）'
+                            : '自动协商'}
                     </strong>
                   </div>
-                  {session.ssh.enabled && !session.isDemo && (
+                  {session.protocol !== 'rdp' && session.ssh.enabled && !session.isDemo && (
                     <div>
                       <span>SSH 隧道</span>
                       <strong className="mono">
@@ -1724,6 +2104,10 @@ export function SessionWorkspace({
                 />
                 {!collapsedSections.resources && (
                   <div className="sp-tree">
+                    {session.protocol === 'rdp' ? (
+                      <div className="sp-resource-hint">RDP 会话暂不提供实时流量与 Linux 主机资源监控。</div>
+                    ) : (
+                    <>
                     <div className="sp-subsection">
                       <PanelSubHead icon={<Wifi size={12} />} title="实时流量" />
                       <div className="sp-sub-body">
@@ -1844,6 +2228,8 @@ export function SessionWorkspace({
                           <Loader2 size={12} className="spin" /> 正在通过 SSH 采集远端资源…
                         </div>
                       ))}
+                    </>
+                    )}
                   </div>
                 )}
               </section>
@@ -1914,8 +2300,22 @@ export function SessionWorkspace({
                           </button>
                           <button
                             onClick={() => {
+                              const cur = sessionRef.current;
+                              if (cur.status !== 'connected') return;
+                              if (cur.protocol === 'rdp') {
+                                const rdp = rdpClientRef.current;
+                                if (!rdp) return;
+                                try {
+                                  const stream = rdp.createClipboardStream('text/plain');
+                                  const writer = new Guacamole.StringWriter(stream);
+                                  writer.sendText(text);
+                                  writer.sendEnd();
+                                  onNotify('已发送到远程剪贴板，请在远程按 Ctrl+V 粘贴', 'success', 2800);
+                                } catch {}
+                                return;
+                              }
                               const client = rfbRef.current;
-                              if (client && sessionRef.current.status === 'connected') {
+                              if (client) {
                                 client.clipboardPasteFrom(text);
                                 onNotify('已发送到远程剪贴板，请在远程按 Ctrl+V 粘贴', 'success', 2800);
                               }

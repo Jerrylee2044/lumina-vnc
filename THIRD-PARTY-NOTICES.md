@@ -33,6 +33,22 @@ modifications will be made available under MPL-2.0 as required.
 The Inter and JetBrains Mono font files are distributed under the SIL Open Font
 License 1.1. The fonts are bundled unmodified via Fontsource packages.
 
+
+## Bundled RDP engine (Guacamole / FreeRDP)
+
+Lumina VNC bundles an unmodified `guacd` runtime under `vendor/guacd` to provide
+RDP (Windows Remote Desktop) sessions:
+
+| Component | License | Upstream |
+| --- | --- | --- |
+| Apache Guacamole Server (`guacd`, `libguac`, `libguac-client-rdp`) | Apache-2.0 | https://guacamole.apache.org/ |
+| FreeRDP 2 (`libfreerdp2`, `libfreerdp-client2`, `libwinpr2`) | Apache-2.0 | https://github.com/FreeRDP/FreeRDP |
+| OSSP uuid (`libossp-uuid`) | MIT-style | https://ossp-uuid.org/ |
+| `guacamole-common-js` | Apache-2.0 | https://www.npmjs.com/package/guacamole-common-js |
+
+License and copyright texts from the Debian packages are included in
+`vendor/guacd/licenses/`.
+
 ## Development and build dependencies (not redistributed in the app)
 
 | Component | License | Upstream |

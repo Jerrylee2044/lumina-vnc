@@ -54,6 +54,11 @@ const api = {
     stop: (monitorId) => ipcRenderer.invoke('monitor:stop', monitorId),
     onStats: (cb) => subscribe('monitor:stats', cb),
   },
+  rdp: {
+    open: (options) => ipcRenderer.invoke('rdp:open', options),
+    close: (rdpId) => ipcRenderer.invoke('rdp:close', rdpId),
+    onClosed: (cb) => subscribe('rdp:closed', cb),
+  },
   sftp: {
     open: (connectionId) => ipcRenderer.invoke('sftp:open', connectionId),
     list: (sftpId, path) => ipcRenderer.invoke('sftp:list', sftpId, path),

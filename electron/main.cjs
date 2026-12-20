@@ -8,6 +8,7 @@ const { SshTunnelManager } = require('./ssh.cjs');
 const { SshForwardManager } = require('./ssh-forward.cjs');
 const { RemoteMonitorManager } = require('./monitor.cjs');
 const { SftpManager } = require('./sftp.cjs');
+const { RdpManager } = require('./rdp.cjs');
 const { Provisioner } = require('./provision.cjs');
 const { probe } = require('./diagnostics.cjs');
 const { DemoVncServer } = require('./demo-server.cjs');
@@ -41,6 +42,7 @@ let sshManager = null;
 let forwardManager = null;
 let monitorManager = null;
 let sftpManager = null;
+let rdpManager = null;
 let provisioner = null;
 let demoServer = null;
 let pendingQuickTarget = null;
@@ -418,6 +420,13 @@ function registerIpc() {
   });
   register('monitor:stop', (_event, monitorId) => monitorManager.stop(monitorId));
 
+  register('rdp:open', async (_event, options = {}) => {
+    const config = store.getRdpConfig(String(options.connectionId || ''));
+    if (!config) throw new Error('RDP 连接需要先保存连接并填写主机地址');
+    return rdpManager.open({ ...config, width: options.width, height: options.height });
+  });
+  register('rdp:close', (_event, rdpId) => rdpManager.close(rdpId));
+
   register('sftp:open', async (_event, connectionId) => {
     const config = store.getSshAccessConfig(String(connectionId || ''));
     if (!config) {
@@ -467,6 +476,9 @@ function wireEvents() {
   });
   sftpManager = new SftpManager((channel, payload) => {
     sendToRenderer(channel, payload);
+  });
+  rdpManager = new RdpManager((channel, payload) => {
+    sendToRenderer(channel === 'rdp:closed' ? 'rdp:closed' : channel, payload);
   });
   provisioner = new Provisioner({
     emit: (event) => sendToRenderer('provision:event', event),
@@ -525,6 +537,9 @@ app.on('before-quit', () => {
   } catch {}
   try {
     sftpManager?.closeAll();
+  } catch {}
+  try {
+    rdpManager?.closeAll();
   } catch {}
   for (const rec of recordingSessions.values()) {
     try {

@@ -9,7 +9,7 @@
 ![noVNC](https://img.shields.io/badge/noVNC-1.7-6c63ff.svg)
 ![Version](https://img.shields.io/badge/version-1.0.1-8b7bff.svg)
 
-Lumina VNC 是一款基于 **Electron + React + noVNC** 的现代 VNC 远程桌面客户端。它把命令行工具的强大能力装进一个精致、顺手的桌面应用：多标签会话、X509Plain/TLS、SSH 隧道、一键初始化远程桌面、远程资源监控、灵活缩放与画质控制、剪贴板同步、全分辨率截图、WebM 会话录制、命令面板与主题系统。
+Lumina VNC 是一款基于 **Electron + React + noVNC + Guacamole/FreeRDP** 的现代远程桌面客户端，支持 VNC 与 RDP（Windows 远程桌面）。它把命令行工具的强大能力装进一个精致、顺手的桌面应用：多标签会话、X509Plain/TLS、SSH 隧道、一键初始化远程桌面、远程资源监控、灵活缩放与画质控制、剪贴板同步、全分辨率截图、WebM 会话录制、命令面板与主题系统。
 
 ![Lumina VNC 工作台](docs/screenshots/home.png)
 
@@ -24,6 +24,7 @@ Lumina VNC 是一款基于 **Electron + React + noVNC** 的现代 VNC 远程桌�
 - [连接方式详解](#连接方式详解)
 - [远程资源监控](#远程资源监控)
 - [SFTP 文件浏览](#sftp-文件浏览)
+- [RDP 远程桌面（Windows）](#rdp-远程桌面windows)
 - [会话内操作与快捷键](#会话内操作与快捷键)
 - [数据与安全](#数据与安全)
 - [常见问题与排查](#常见问题与排查)
@@ -40,6 +41,7 @@ Lumina VNC 是一款基于 **Electron + React + noVNC** 的现代 VNC 远程桌�
 - **连接管理**：保存连接、分组、标签、收藏、备注、自定义配色、搜索筛选；支持 JSON 配置导入导出（不包含密码）。
 - **多标签会话**：同时连接多台主机，后台标签保持连接；支持断线自动重连（次数可配置）与手动重连。
 - **完整 VNC 协议能力**：基于 noVNC 1.7，支持 Raw、CopyRect、RRE、Hextile、Zlib、Tight、TightPNG、ZRLE、JPEG 等编码，以及 DesktopSize / ExtendedDesktopSize、本地光标、QEMU 扩展键、XVP、Extended Clipboard 等扩展。
+- **RDP（Windows 远程桌面）**：支持连接 Windows 7/10/11/Server 的远程桌面，支持 NLA / TLS / RDP 安全层与自签证书，内置 Guacamole + FreeRDP 引擎在应用内渲染，复用多标签、缩放、剪贴板、截图与录制能力。
 - **X509Plain（TLS + 用户名密码）**：针对 TigerVNC 的 X509Plain 安全类型，主进程代理完成 VeNCrypt 协商、SNI、X509 CA 证书链校验与 TLS 卸载，再透明桥接给 noVNC。
 - **SSH 隧道**：支持 OpenSSH 密钥、ssh-agent，或应用内 `ssh2` 账号密码认证（无需预先配置公钥）；隧道失败时给出明确错误信息。
 - **一键初始化远程桌面**：输入 SSH 主机、端口、账号与密码，向导自动登录远程主机，检测系统与依赖，安装并配置 TigerVNC 与桌面环境，生成随机 8 位 VNC 密码，配置 systemd 开机自启，将连接与凭据保存到本地并可直接通过 SSH 隧道连接。
@@ -87,6 +89,10 @@ Lumina VNC 是一款基于 **Electron + React + noVNC** 的现代 VNC 远程桌�
 | --- | --- |
 | ![命令面板](docs/screenshots/commands.png) | ![全屏](docs/screenshots/fullscreen.png) |
 
+| RDP 连接配置（Windows） |
+| --- |
+| ![RDP 连接配置](docs/screenshots/rdp.png) |
+
 | 一键初始化远程桌面 |
 | --- |
 | ![初始化向导](docs/screenshots/provision.png) |
@@ -110,6 +116,7 @@ Lumina VNC 是一款基于 **Electron + React + noVNC** 的现代 VNC 远程桌�
 | 样式体系 | 原生 CSS 设计变量 | 深色/浅色/跟随系统、5 种强调色，无 UI 组件库依赖 |
 | 图标与字体 | lucide-react、Inter、JetBrains Mono | 矢量图标与本地打包字体 |
 | VNC 协议 | noVNC 1.7（`@novnc/novnc`） | RFB 协议协商、画面渲染、键鼠与剪贴板 |
+| RDP 协议 | Apache Guacamole 1.3 (`guacd`) + FreeRDP 2 + `guacamole-common-js` | 通过本地代理在应用内渲染 Windows 远程桌面 |
 | 本地代理 | Node.js `net` / `tls` / `crypto` / `stream` + `ws` | `127.0.0.1` 随机端口 WebSocket 代理与流量统计 |
 | X509Plain | 自研 VeNCrypt 桥接 | 协商、SNI、CA 证书链校验、TLS 卸载与认证中转 |
 | SSH 能力 | OpenSSH + `ssh2` | 密钥/agent 隧道、账号密码隧道、初始化部署、资源监控、SFTP 文件浏览 |
@@ -137,11 +144,12 @@ flowchart LR
     TUN["SSH 隧道（OpenSSH / ssh2）"]
     MON["远程资源监控（ssh2）"]
     SFTP["SFTP 文件浏览（ssh2）"]
+    RDP["RDP 引擎（guacd / FreeRDP）"]
     PROV["一键初始化 Provisioner"]
     STORE["Store · safeStorage"]
   end
 
-  REMOTE["远程 VNC / SSH 主机"]
+  REMOTE["远程 VNC / SSH / Windows RDP 主机"]
 
   UI <--> IPC
   IPC <--> Main
@@ -150,6 +158,7 @@ flowchart LR
   PROXY --> TUN --> REMOTE
   MON --> REMOTE
   SFTP --> REMOTE
+  RDP --> REMOTE
   PROV --> REMOTE
   STORE --> Main
 ```
@@ -293,6 +302,25 @@ Debian/Ubuntu 系也可直接从 GitHub Releases 下载 `.deb` 安装包。
 - 快速连接（未保存为连接）与演示桌面不会采集远程资源。
 - 右侧“远程资源”一级目录可整体收起/展开；折叠后仍保留标题，展开后显示实时流量与 CPU / 内存 / 硬盘明细。默认连接后“连接信息”与“远程资源”展开，其余分区默认收起。
 
+## RDP 远程桌面（Windows）
+
+在“新建连接”的 **远程协议** 中选择 **RDP（Windows 远程桌面）** 即可连接 Windows 主机：
+
+| 字段 | 说明 |
+| --- | --- |
+| 主机地址 / 端口 | Windows 主机地址与 RDP 端口，默认 `3389` |
+| Windows 用户名 / 密码 | Windows 登录账号与密码（密码同样加密保存在本地） |
+| 域（可选） | Windows 域或工作组，本地账号可留空 |
+| 安全模式 | 自动协商（默认）、NLA、TLS 或 RDP 安全层 |
+| 忽略证书校验 | 默认开启，适配 Windows 自签证书；关闭后需要可信证书 |
+
+实现方式：
+
+- 应用内置 Apache Guacamole 的 `guacd` 与 FreeRDP 2 运行时（位于 `vendor/guacd`，打包后位于 `resources/guacd`），渲染层使用 `guacamole-common-js` 在应用画布内显示远程画面。
+- 主进程为每个 RDP 会话创建本地 WebSocket 代理，完成 Guacamole 协议握手后桥接到 `guacd`，渲染层不直接接触 RDP 凭据。
+- 支持多标签、适应窗口 / 1:1 / 自定义缩放、远程剪贴板同步、特殊按键（Ctrl+Alt+Del、Alt+Tab 等）、截图与 WebM 录制；右侧面板显示 RDP 连接信息。
+- RDP 连接不启用 SFTP 与 Linux 资源监控，右侧会给出提示；如需文件传输可在 Windows 远程桌面内使用 Windows 工具。
+
 ## SFTP 文件浏览
 
 连接成功后，左侧边栏会自动连接 SFTP 并切换到 **SFTP** 文件视图，无需额外登录。
@@ -399,6 +427,8 @@ A：通过“设置 → 数据与安全 → 导出配置”导出连接与设置
 - 远程资源监控目前面向 Linux 远端（读取 `/proc/stat`、`/proc/meminfo`、`df` 和 `/proc/loadavg`），需要连接具备可用的 SSH 访问；磁盘统计针对根分区 `/`。
 - 快速连接（未保存为连接）和演示桌面不会采集远程资源；保存连接后可在编辑器中配置独立 SSH 监控，或直接启用 SSH 隧道自动复用其配置。
 - SFTP 依赖连接的 SSH 访问配置，快速连接与演示桌面不会启用 SFTP；SFTP 上传同名文件会覆盖远端文件，暂不支持远端删除/重命名/权限调整，也不支持断点续传。
+- RDP 当前通过 guacd/FreeRDP 2 提供画面、键鼠与剪贴板，暂不支持音频播放、磁盘重定向（文件拖放）与打印机重定向；RDP 会话不支持 SFTP 与远程 Linux 资源监控。
+- RDP 引擎随应用打包，但仍依赖系统基础图形库（如 libcairo2、libjpeg、libpng、libssl 等）；Debian/Ubuntu 桌面环境通常已内置。
 
 ## 开发与测试
 
@@ -409,9 +439,10 @@ npm run test:full          # 模拟 VNC 服务：认证/输入/多标签/全屏/
 npm run test:reconnect     # 断线自动重连、SSH 错误提示（7 项）
 npm run test:x509          # 本地模拟 X509Plain 服务器：SNI/CA/认证失败重试/探测（15 项）
 npm run test:monitor       # 模拟 SSH 服务器：远程资源监控采集、自适应轮询与面板显示（9 项）
+npm run test:rdp           # RDP 连接表单、凭据保存、错误提示与连接流程（6 项）
 npm run test:provision     # 一键初始化远程桌面端到端测试（需要可 SSH 登录的测试目标）
 npm run test:packaged      # 已安装的打包版本冒烟测试（3 项，需先 install-local.sh）
-npm test                   # 前五项串行执行（共 89 项）
+npm test                   # 前六项串行执行（共 95 项）
 npm run mock-vnc -- --port 5901 --auth vnc --fail-first
 ```
 
@@ -441,6 +472,7 @@ lumina-vnc/
 │   ├── ssh-forward.cjs        # 应用内 ssh2 密码认证隧道转发
 │   ├── monitor.cjs            # 只读 SSH 远程资源监控（CPU / 内存 / 磁盘 / 负载）
 │   ├── sftp.cjs               # SSH SFTP 文件浏览、上传与递归下载
+│   ├── rdp.cjs                # RDP 引擎管理：guacd 启动、Guacamole 握手与本地 WebSocket 代理
 │   ├── provision.cjs          # 一键初始化：远程检测、安装 TigerVNC 与桌面、systemd、保存连接
 │   ├── diagnostics.cjs        # VNC 握手指南/延迟/X509Plain TLS 探测
 │   ├── demo-server.cjs        # 内置演示服务 + 测试模拟 RFB 服务
@@ -452,6 +484,7 @@ lumina-vnc/
 │   ├── styles/                # 设计变量与各模块样式（含 sftp.css）
 │   └── types.ts
 ├── scripts/                   # 构建资源、测试、安装/卸载、模拟服务
+├── vendor/guacd/              # 内置 RDP 引擎（guacd + FreeRDP 2 + 依赖库与许可证）
 ├── docs/screenshots/          # README 截图
 ├── build/icon.png             # 应用图标
 ├── LICENSE                    # MIT 许可证

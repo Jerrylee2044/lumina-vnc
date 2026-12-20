@@ -20,13 +20,15 @@
     "test:x509": "node scripts/e2e-x509.cjs",
     "test:provision": "node scripts/e2e-provision.cjs",
     "test:packaged": "node scripts/e2e-packaged.cjs",
-    "test": "npm run test:demo && npm run test:full && npm run test:reconnect && npm run test:x509 && npm run test:monitor",
+    "test": "npm run test:demo && npm run test:full && npm run test:reconnect && npm run test:x509 && npm run test:monitor && npm run test:rdp",
     "dist:dir": "npm run build && electron-builder --linux dir",
     "dist": "npm run build && electron-builder --linux AppImage",
     "test:monitor": "node scripts/e2e-monitor.cjs",
-    "dist:deb": "npm run build && electron-builder --linux deb"
+    "dist:deb": "npm run build && electron-builder --linux deb",
+    "test:rdp": "node scripts/e2e-rdp.cjs"
   },
   "dependencies": {
+    "guacamole-common-js": "^1.6.0",
     "pngjs": "^7.0.0",
     "ssh2": "^1.17.0",
     "ws": "^8.18.3"
@@ -83,6 +85,12 @@
       },
       "maintainer": "Lumina VNC <177781917+Jerrylee2044@users.noreply.github.com>"
     },
-    "artifactName": "Lumina-VNC-${version}-${arch}.${ext}"
+    "artifactName": "Lumina-VNC-${version}-${arch}.${ext}",
+    "extraResources": [
+      {
+        "from": "vendor/guacd",
+        "to": "guacd"
+      }
+    ]
   }
 }

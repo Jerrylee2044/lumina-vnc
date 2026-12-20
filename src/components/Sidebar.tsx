@@ -71,7 +71,7 @@ export function Sidebar({
 }: SidebarProps) {
   const [mode, setMode] = useState<'connections' | 'sftp'>('connections');
   const activeSessionId = activeSession?.id || null;
-  const sftpAvailable = Boolean(activeSession && activeSession.status === 'connected' && !activeSession.isDemo);
+  const sftpAvailable = Boolean(activeSession && activeSession.status === 'connected' && !activeSession.isDemo && activeSession.protocol !== 'rdp');
   const lastAutoSessionRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -146,7 +146,7 @@ export function Sidebar({
               className={`sidebar-mode-tab ${mode === 'sftp' ? 'active' : ''}`}
               onClick={() => setMode('sftp')}
               disabled={!sftpAvailable}
-              data-tooltip={sftpAvailable ? 'SFTP 文件浏览' : '连接主机后自动开启 SFTP'}
+              data-tooltip={sftpAvailable ? 'SFTP 文件浏览' : activeSession?.protocol === 'rdp' ? 'RDP 连接不支持 SFTP' : '连接主机后自动开启 SFTP'}
             >
               <FolderOpen size={13} /> SFTP
             </button>

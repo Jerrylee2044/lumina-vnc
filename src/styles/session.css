@@ -1528,3 +1528,24 @@
     display: none;
   }
 }
+
+.rdp-host {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  background: #080a12;
+}
+
+.rdp-scroll-inner {
+  min-width: 100%;
+  min-height: 100%;
+  width: max-content;
+  height: max-content;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.rdp-scroll-inner > div {
+  flex-shrink: 0;
+}

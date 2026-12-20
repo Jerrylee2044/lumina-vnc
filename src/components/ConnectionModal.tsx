@@ -48,6 +48,10 @@ interface FormState {
   compressionLevel: number;
   password: string;
   clearPassword: boolean;
+  protocol: 'vnc' | 'rdp';
+  rdpDomain: string;
+  rdpSecurity: 'any' | 'nla' | 'nla-ext' | 'tls' | 'rdp';
+  rdpIgnoreCert: boolean;
   sshEnabled: boolean;
   sshHost: string;
   sshPort: string;
@@ -92,6 +96,10 @@ function buildInitial(
       compressionLevel: editing.compressionLevel,
       password: '',
       clearPassword: false,
+      protocol: editing.protocol === 'rdp' ? 'rdp' : 'vnc',
+      rdpDomain: editing.rdp?.domain || '',
+      rdpSecurity: editing.rdp?.security || 'any',
+      rdpIgnoreCert: editing.rdp?.ignoreCert !== false,
       sshEnabled: editing.ssh.enabled,
       sshHost: editing.ssh.host || '',
       sshPort: String(editing.ssh.port || 22),
@@ -127,6 +135,10 @@ function buildInitial(
     compressionLevel: settings.defaultCompression,
     password: '',
     clearPassword: false,
+    protocol: 'vnc',
+    rdpDomain: '',
+    rdpSecurity: 'any',
+    rdpIgnoreCert: true,
     sshEnabled: false,
     sshHost: '',
     sshPort: '22',
@@ -171,6 +183,22 @@ export function ConnectionModal({
     if (error) setError('');
   };
 
+  const chooseProtocol = (protocol: 'vnc' | 'rdp') => {
+    setForm((prev) => ({
+      ...prev,
+      protocol,
+      port:
+        protocol === 'rdp' && (prev.port === '5900' || !prev.port)
+          ? '3389'
+          : protocol === 'vnc' && prev.port === '3389'
+            ? '5900'
+            : prev.port,
+    }));
+    setProbe(null);
+    setProbeError('');
+    if (error) setError('');
+  };
+
   useEffect(() => {
     setProbe(null);
     setProbeError('');
@@ -185,6 +213,10 @@ export function ConnectionModal({
     if (!form.host.trim()) return '请填写主机地址';
     const port = Number(form.port);
     if (!Number.isInteger(port) || port < 1 || port > 65535) return '端口必须在 1–65535 之间';
+    if (form.protocol === 'rdp') {
+      if (!form.username.trim()) return 'RDP 连接需要填写 Windows 用户名';
+      return '';
+    }
     if (form.sshEnabled) {
       if (!form.sshHost.trim()) return '启用 SSH 隧道时必须填写网关主机';
       if (!form.sshUser.trim()) return '启用 SSH 隧道时必须填写 SSH 用户名';
@@ -221,6 +253,11 @@ export function ConnectionModal({
     if (basicError) {
       setProbeError(basicError);
       setProbe(null);
+      return;
+    }
+    if (form.protocol === 'rdp') {
+      setProbe(null);
+      setProbeError('RDP 连接将在保存后由内置 FreeRDP 引擎建立，点击“连接”即可验证登录。');
       return;
     }
     if (form.sshEnabled) {
@@ -276,26 +313,38 @@ export function ConnectionModal({
         zoom: form.zoom,
         qualityLevel: form.qualityLevel,
         compressionLevel: form.compressionLevel,
-        ssh: {
-          enabled: form.sshEnabled,
-          host: form.sshHost.trim(),
-          port: Number(form.sshPort) || 22,
-          user: form.sshUser.trim(),
-          keyPath: form.sshAuthMode === 'key' ? form.sshKeyPath.trim() : '',
-          authMode: form.sshAuthMode,
-          password: form.sshAuthMode === 'password' && form.sshPassword ? form.sshPassword : undefined,
+        protocol: form.protocol,
+        rdp: {
+          domain: form.rdpDomain.trim(),
+          security: form.rdpSecurity,
+          ignoreCert: form.rdpIgnoreCert,
         },
-        monitor: {
-          enabled: form.monitorEnabled,
-          host: form.monitorHost.trim(),
-          port: Number(form.monitorPort) || 22,
-          user: form.monitorUser.trim(),
-          keyPath: form.monitorAuthMode === 'key' ? form.monitorKeyPath.trim() : '',
-          authMode: form.monitorAuthMode,
-          password: form.monitorAuthMode === 'password' && form.monitorPassword ? form.monitorPassword : undefined,
-        },
-        securityMode: form.securityMode,
-        caCertPath: form.securityMode === 'x509plain' ? form.caCertPath.trim() : '',
+        ssh:
+          form.protocol === 'rdp'
+            ? { enabled: false, host: '', port: 22, user: '', keyPath: '', authMode: 'key' }
+            : {
+                enabled: form.sshEnabled,
+                host: form.sshHost.trim(),
+                port: Number(form.sshPort) || 22,
+                user: form.sshUser.trim(),
+                keyPath: form.sshAuthMode === 'key' ? form.sshKeyPath.trim() : '',
+                authMode: form.sshAuthMode,
+                password: form.sshAuthMode === 'password' && form.sshPassword ? form.sshPassword : undefined,
+              },
+        monitor:
+          form.protocol === 'rdp'
+            ? { enabled: false, host: '', port: 22, user: '', keyPath: '', authMode: 'key' }
+            : {
+                enabled: form.monitorEnabled,
+                host: form.monitorHost.trim(),
+                port: Number(form.monitorPort) || 22,
+                user: form.monitorUser.trim(),
+                keyPath: form.monitorAuthMode === 'key' ? form.monitorKeyPath.trim() : '',
+                authMode: form.monitorAuthMode,
+                password: form.monitorAuthMode === 'password' && form.monitorPassword ? form.monitorPassword : undefined,
+              },
+        securityMode: form.protocol === 'rdp' ? 'auto' : form.securityMode,
+        caCertPath: form.protocol === 'rdp' ? '' : form.securityMode === 'x509plain' ? form.caCertPath.trim() : '',
         password: form.clearPassword ? undefined : form.password || undefined,
         clearPassword: form.clearPassword || undefined,
       };
@@ -318,7 +367,7 @@ export function ConnectionModal({
           </div>
           <div className="modal-head-copy">
             <h2 id="connection-modal-title">{editing ? '编辑连接' : '新建连接'}</h2>
-            <p>{editing ? '修改连接参数与会话偏好，保存后立即生效。' : '保存一台远程 VNC 主机，随时一键连接。'}</p>
+            <p>{editing ? '修改连接参数与会话偏好，保存后立即生效。' : '保存一台远程 VNC 或 RDP（Windows）主机，随时一键连接。'}</p>
           </div>
           <button
             type="button"
@@ -337,6 +386,25 @@ export function ConnectionModal({
           <section className="form-section">
             <div className="form-section-title">基本信息</div>
             <div className="form-grid">
+              <div className="field form-span-2">
+                <span className="field-label">远程协议</span>
+                <div className="segmented protocol-switch">
+                  <button
+                    type="button"
+                    className={form.protocol === 'vnc' ? 'active' : ''}
+                    onClick={() => chooseProtocol('vnc')}
+                  >
+                    VNC
+                  </button>
+                  <button
+                    type="button"
+                    className={form.protocol === 'rdp' ? 'active' : ''}
+                    onClick={() => chooseProtocol('rdp')}
+                  >
+                    RDP（Windows 远程桌面）
+                  </button>
+                </div>
+              </div>
               <label className="field">
                 <span className="field-label">连接名称</span>
                 <input
@@ -370,7 +438,7 @@ export function ConnectionModal({
                   className="input mono"
                   value={form.host}
                   onChange={(e) => set('host', e.target.value)}
-                  placeholder="192.168.1.20 或 vnc.example.com"
+                  placeholder={form.protocol === 'rdp' ? '192.168.1.50 或 windows.example.com' : '192.168.1.20 或 vnc.example.com'}
                   spellCheck={false}
                   autoComplete="off"
                 />
@@ -381,7 +449,7 @@ export function ConnectionModal({
                   className="input mono"
                   value={form.port}
                   onChange={(e) => set('port', e.target.value.replace(/[^\d]/g, ''))}
-                  placeholder="5900"
+                  placeholder={form.protocol === 'rdp' ? '3389' : '5900'}
                   inputMode="numeric"
                   maxLength={5}
                 />
@@ -418,21 +486,21 @@ export function ConnectionModal({
             </div>
             <div className="form-grid">
               <label className="field">
-                <span className="field-label">用户名</span>
+                <span className="field-label">{form.protocol === 'rdp' ? 'Windows 用户名' : '用户名'}</span>
                 <div className="input-wrap">
                   <KeyRound size={14} />
                   <input
                     className="input"
                     value={form.username}
                     onChange={(e) => set('username', e.target.value)}
-                    placeholder="VNC 密码认证可留空"
+                    placeholder={form.protocol === 'rdp' ? 'Windows 登录用户名（例如 Administrator）' : 'VNC 密码认证可留空'}
                     autoComplete="off"
                     spellCheck={false}
                   />
                 </div>
               </label>
               <label className="field">
-                <span className="field-label">密码</span>
+                <span className="field-label">{form.protocol === 'rdp' ? 'Windows 密码' : '密码'}</span>
                 <div className="input-wrap">
                   <Lock size={14} />
                   <input
@@ -443,9 +511,11 @@ export function ConnectionModal({
                     placeholder={
                       editing?.hasPassword
                         ? '已保存（留空则保持不变）'
-                        : form.securityMode === 'x509plain'
-                          ? 'X509Plain 登录密码'
-                          : 'VNC 认证密码（可留空，连接时输入）'
+                        : form.protocol === 'rdp'
+                          ? 'Windows 登录密码'
+                          : form.securityMode === 'x509plain'
+                            ? 'X509Plain 登录密码'
+                            : 'VNC 认证密码（可留空，连接时输入）'
                     }
                     autoComplete="new-password"
                     spellCheck={false}
@@ -477,6 +547,7 @@ export function ConnectionModal({
                 )}
               </div>
 
+              {form.protocol !== 'rdp' && (
               <div className="field form-span-2">
                 <span className="field-label">安全模式</span>
                 <div className="security-choice">
@@ -525,8 +596,61 @@ export function ConnectionModal({
                   </div>
                 )}
               </div>
+              )}
             </div>
           </section>
+
+          {form.protocol === 'rdp' && (
+            <section className="form-section">
+              <div className="form-section-title">
+                RDP 选项
+                <span className="form-section-badge">Windows 远程桌面</span>
+              </div>
+              <div className="form-grid">
+                <label className="field">
+                  <span className="field-label">域（可选）</span>
+                  <input
+                    className="input mono"
+                    value={form.rdpDomain}
+                    onChange={(e) => set('rdpDomain', e.target.value)}
+                    placeholder="WORKGROUP 或留空"
+                    spellCheck={false}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">安全模式</span>
+                  <select
+                    className="select"
+                    value={form.rdpSecurity}
+                    onChange={(e) => set('rdpSecurity', e.target.value as FormState['rdpSecurity'])}
+                  >
+                    <option value="any">自动协商（推荐）</option>
+                    <option value="nla">NLA（Network Level Authentication）</option>
+                    <option value="tls">TLS</option>
+                    <option value="rdp">RDP 安全层</option>
+                  </select>
+                </label>
+                <div className="field form-span-2">
+                  <div className="switch-row" style={{ paddingTop: 0 }}>
+                    <div className="switch-copy">
+                      <div className="switch-title">忽略证书校验</div>
+                      <div className="switch-desc">Windows 默认使用自签证书，开启后可正常连接 Windows 远程桌面。</div>
+                    </div>
+                    <button
+                      type="button"
+                      className={`switch ${form.rdpIgnoreCert ? 'on' : ''}`}
+                      onClick={() => set('rdpIgnoreCert', !form.rdpIgnoreCert)}
+                      aria-pressed={form.rdpIgnoreCert}
+                      aria-label="忽略证书校验"
+                    />
+                  </div>
+                </div>
+                <p className="field-hint form-span-2">
+                  RDP 由内置 FreeRDP 引擎通过本地 Guacamole 代理渲染，支持 Windows 7/10/11/Server 的 NLA 与 TLS 登录。
+                </p>
+              </div>
+            </section>
+          )}
 
           <section className="form-section">
             <div className="form-section-title">会话选项</div>
@@ -538,7 +662,7 @@ export function ConnectionModal({
                     [
                       ['fit', '适应窗口'],
                       ['actual', '原始比例'],
-                      ['remote', '远程自适应'],
+                      ...(form.protocol === 'rdp' ? [] : [['remote', '远程自适应']]),
                     ] as [ViewMode, string][]
                   ).map(([mode, label]) => (
                     <button
@@ -552,6 +676,7 @@ export function ConnectionModal({
                   ))}
                 </div>
               </div>
+              {form.protocol !== 'rdp' && (
               <div className="field">
                 <span className="field-label">
                   画质与压缩 <span className="field-inline-value">{qualityLabel}</span>
@@ -581,6 +706,7 @@ export function ConnectionModal({
                   </label>
                 </div>
               </div>
+              )}
               <div className="form-span-2">
                 <div className="switch-row">
                   <div className="switch-copy">
@@ -612,6 +738,8 @@ export function ConnectionModal({
             </div>
           </section>
 
+          {form.protocol !== 'rdp' && (
+            <>
           <section className="form-section">
             <div className="form-section-title">
               SSH 隧道
@@ -862,6 +990,9 @@ export function ConnectionModal({
               </div>
             )}
           </section>
+
+            </>
+          )}
 
           {(probe || probeError) && (
             <div className={`probe-result ${probeError || !probe?.ok ? 'probe-error' : probe?.rfb === false ? 'probe-warn' : 'probe-ok'}`}>

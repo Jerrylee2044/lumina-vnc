@@ -3,6 +3,20 @@ export type ThemeMode = 'dark' | 'light' | 'system';
 export type AccentName = 'aurora' | 'ocean' | 'sunset' | 'emerald' | 'gold';
 export type SecurityMode = 'auto' | 'x509plain';
 
+export type TransferProtocol = 'vnc' | 'rdp';
+
+export interface RdpConfig {
+  domain: string;
+  security: 'any' | 'nla' | 'nla-ext' | 'tls' | 'rdp';
+  ignoreCert: boolean;
+}
+
+export const DEFAULT_RDP: RdpConfig = {
+  domain: '',
+  security: 'any',
+  ignoreCert: true,
+};
+
 export interface SshConfig {
   enabled: boolean;
   host: string;
@@ -44,8 +58,10 @@ export interface Connection {
   zoom: number;
   qualityLevel: number;
   compressionLevel: number;
+  protocol: TransferProtocol;
   ssh: SshConfig;
   monitor: MonitorConfig;
+  rdp: RdpConfig;
   securityMode: SecurityMode;
   caCertPath: string;
   hasPassword: boolean;
@@ -71,8 +87,10 @@ export interface ConnectionInput {
   zoom: number;
   qualityLevel: number;
   compressionLevel: number;
+  protocol?: TransferProtocol;
   ssh: SshConfig;
   monitor?: MonitorConfig;
+  rdp?: RdpConfig;
   securityMode: SecurityMode;
   caCertPath: string;
   password?: string;
@@ -127,7 +145,9 @@ export interface Session {
   host: string;
   port: number;
   username: string;
+  protocol: TransferProtocol;
   ssh: SshConfig;
+  rdp: RdpConfig;
   securityMode: SecurityMode;
   caCertPath: string;
   isDemo: boolean;
@@ -336,6 +356,11 @@ export interface LuminaApi {
     start: (connectionId: string) => Promise<{ monitorId: string; intervalMs: number }>;
     stop: (monitorId: string) => Promise<{ stopped: boolean }>;
     onStats: (cb: (stats: RemoteMonitorStats) => void) => () => void;
+  };
+  rdp: {
+    open: (options: { connectionId: string; width?: number; height?: number }) => Promise<{ rdpId: string; wsUrl: string; target: { host: string; port: number } }>;
+    close: (rdpId: string) => Promise<{ closed: boolean }>;
+    onClosed: (cb: (event: { rdpId: string; reason: string }) => void) => () => void;
   };
   sftp: {
     open: (connectionId: string) => Promise<SftpOpenResult>;

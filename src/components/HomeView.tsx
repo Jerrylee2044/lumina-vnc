@@ -372,7 +372,8 @@ export function HomeView({
                             <h3 title={conn.name}>{conn.name}</h3>
                             <div className="conn-addr">
                               <span className="mono">{endpointLabel(conn.host, conn.port, conn.ssh)}</span>
-                              {conn.ssh.enabled && (
+                              {conn.protocol === 'rdp' && <span className="conn-mini-badge">RDP</span>}
+                              {conn.protocol !== 'rdp' && conn.ssh.enabled && (
                                 <span className="conn-mini-badge">
                                   <Shield size={10} /> SSH
                                 </span>

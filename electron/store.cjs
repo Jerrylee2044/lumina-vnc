@@ -40,6 +40,12 @@ const DEFAULT_MONITOR = {
   authMode: 'key',
 };
 
+const DEFAULT_RDP = {
+  domain: '',
+  security: 'any',
+  ignoreCert: true,
+};
+
 function readJson(file, fallback) {
   try {
     if (!fs.existsSync(file)) return fallback;
@@ -98,6 +104,13 @@ function cleanConnection(input, existing) {
     ? input.scaleMode
     : 'fit';
   const securityMode = input.securityMode === 'x509plain' ? 'x509plain' : 'auto';
+  const protocol = input.protocol === 'rdp' ? 'rdp' : 'vnc';
+  const rdpIn = input.rdp && typeof input.rdp === 'object' ? input.rdp : DEFAULT_RDP;
+  const rdp = {
+    domain: cleanText(rdpIn.domain, 120),
+    security: ['any', 'nla', 'nla-ext', 'tls', 'rdp'].includes(rdpIn.security) ? rdpIn.security : 'any',
+    ignoreCert: rdpIn.ignoreCert === undefined ? true : Boolean(rdpIn.ignoreCert),
+  };
 
   return {
     id: existing ? existing.id : (typeof input.id === 'string' && input.id.trim() ? input.id.trim() : randomUUID()),
@@ -116,8 +129,10 @@ function cleanConnection(input, existing) {
     zoom: clampInt(input.zoom, 25, 400, 100),
     qualityLevel: clampInt(input.qualityLevel, 0, 9, 6),
     compressionLevel: clampInt(input.compressionLevel, 0, 9, 2),
+    protocol,
     ssh,
     monitor,
+    rdp,
     securityMode,
     caCertPath: cleanText(input.caCertPath, 1024),
     createdAt: existing ? existing.createdAt : now,
@@ -205,7 +220,20 @@ class Store {
       authMode: monitorRest.authMode === 'password' ? 'password' : 'key',
       hasPassword: Boolean(monitorPassword),
     };
-    return { ...rest, ssh, monitor, hasPassword: Boolean(passwordEnc) };
+    const rdpIn = conn.rdp && typeof conn.rdp === 'object' ? conn.rdp : {};
+    const rdp = {
+      domain: rdpIn.domain || '',
+      security: ['any', 'nla', 'nla-ext', 'tls', 'rdp'].includes(rdpIn.security) ? rdpIn.security : 'any',
+      ignoreCert: rdpIn.ignoreCert === undefined ? true : Boolean(rdpIn.ignoreCert),
+    };
+    return {
+      ...rest,
+      protocol: conn.protocol === 'rdp' ? 'rdp' : 'vnc',
+      rdp,
+      ssh,
+      monitor,
+      hasPassword: Boolean(passwordEnc),
+    };
   }
 
   listConnections() {
@@ -278,6 +306,22 @@ class Store {
     const conn = this.connections.find((c) => c.id === id);
     if (!conn || !conn.ssh || !conn.ssh.passwordEnc) return { password: '', hasPassword: false };
     return { password: this.decryptSecret(conn.ssh.passwordEnc), hasPassword: true };
+  }
+
+  getRdpConfig(id) {
+    const conn = this.connections.find((c) => c.id === id);
+    if (!conn) return null;
+    const rdp = conn.rdp && typeof conn.rdp === 'object' ? conn.rdp : DEFAULT_RDP;
+    return {
+      connectionId: id,
+      host: cleanText(conn.host, 255),
+      port: clampInt(conn.port, 1, 65535, 3389),
+      username: cleanText(conn.username, 120),
+      password: conn.passwordEnc ? this.decryptSecret(conn.passwordEnc) : '',
+      domain: cleanText(rdp.domain, 120),
+      security: ['any', 'nla', 'nla-ext', 'tls', 'rdp'].includes(rdp.security) ? rdp.security : 'any',
+      ignoreCert: rdp.ignoreCert === undefined ? true : Boolean(rdp.ignoreCert),
+    };
   }
 
   getSshAccessConfig(id) {
