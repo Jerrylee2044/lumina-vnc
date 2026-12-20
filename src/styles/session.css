@@ -1548,4 +1548,5 @@
 
 .rdp-scroll-inner > div {
   flex-shrink: 0;
+  overflow: hidden;
 }

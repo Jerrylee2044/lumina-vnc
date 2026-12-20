@@ -250,6 +250,14 @@ function friendlyRdpError(message: string): string {
   return `RDP 连接失败：${text}`;
 }
 
+function rdpViewportSize(host: HTMLElement | null): { width: number; height: number } {
+  if (!host) return { width: 0, height: 0 };
+  const outer = host.parentElement;
+  const width = outer && outer.clientWidth > 0 ? outer.clientWidth : host.clientWidth;
+  const height = outer && outer.clientHeight > 0 ? outer.clientHeight : host.clientHeight;
+  return { width, height };
+}
+
 function applyRdpScale(display: any, host: HTMLElement | null, mode: ViewMode, zoom: number): number | null {
   if (!display || !host) return null;
   try {
@@ -258,8 +266,9 @@ function applyRdpScale(display: any, host: HTMLElement | null, mode: ViewMode, z
     if (!width || !height) return null;
     let scale = 1;
     if (mode === 'fit' || mode === 'remote') {
-      const availW = host.clientWidth || width;
-      const availH = host.clientHeight || height;
+      const viewport = rdpViewportSize(host);
+      const availW = viewport.width > 0 ? Math.max(1, viewport.width - 0.5) : width;
+      const availH = viewport.height > 0 ? Math.max(1, viewport.height - 0.5) : height;
       scale = Math.min(availW / width, availH / height);
       scale = Math.min(4, Math.max(0.1, scale));
     } else if (mode === 'custom') {
@@ -959,8 +968,9 @@ export function SessionWorkspace({
             if (!latestRef.current.active) return;
             const currentMode = sessionRef.current.scaleMode;
             if (currentMode !== 'fit' && currentMode !== 'remote') return;
-            const rawW = Math.floor(host.clientWidth);
-            const rawH = Math.floor(host.clientHeight);
+            const viewport = rdpViewportSize(host);
+            const rawW = Math.floor(viewport.width);
+            const rawH = Math.floor(viewport.height);
             if (rawW <= 0 || rawH <= 0 || host.getClientRects().length === 0) return;
             const w = Math.max(640, rawW);
             const h = Math.max(480, rawH);
