@@ -1,7 +1,7 @@
 {
   "name": "lumina-vnc",
   "productName": "Lumina VNC",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Lumina VNC — 精致、功能完整的现代 VNC 远程桌面客户端",
   "main": "electron/main.cjs",
   "author": "Lumina",
