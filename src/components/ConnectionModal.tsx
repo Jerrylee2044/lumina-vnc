@@ -662,7 +662,7 @@ export function ConnectionModal({
                     [
                       ['fit', '适应窗口'],
                       ['actual', '原始比例'],
-                      ...(form.protocol === 'rdp' ? [] : [['remote', '远程自适应']]),
+                      ['remote', '远程自适应'],
                     ] as [ViewMode, string][]
                   ).map(([mode, label]) => (
                     <button

@@ -852,6 +852,10 @@ export function SessionWorkspace({
     let keyboard: any = null;
     let resizeObserver: ResizeObserver | null = null;
     let lastError = '';
+    let rdpConnected = false;
+    let resizeTimer: number | null = null;
+    let lastRemoteW = 0;
+    let lastRemoteH = 0;
 
     const focusHandler = () => {
       try {
@@ -860,6 +864,11 @@ export function SessionWorkspace({
     };
 
     const disconnectRdp = () => {
+      rdpConnected = false;
+      if (resizeTimer) {
+        window.clearTimeout(resizeTimer);
+        resizeTimer = null;
+      }
       try {
         if (mouse) mouse.onmousedown = mouse.onmouseup = mouse.onmousemove = null;
       } catch {}
@@ -936,9 +945,42 @@ export function SessionWorkspace({
         displayElement.tabIndex = 0;
         displayElement.style.outline = 'none';
 
+        const scheduleRemoteResize = () => {
+          if (resizeTimer) {
+            window.clearTimeout(resizeTimer);
+            resizeTimer = null;
+          }
+          const mode = sessionRef.current.scaleMode;
+          if (mode !== 'fit' && mode !== 'remote') return;
+          if (!client || !host || cancelled) return;
+          resizeTimer = window.setTimeout(() => {
+            resizeTimer = null;
+            if (cancelled || !client || !host || !rdpConnected) return;
+            const currentMode = sessionRef.current.scaleMode;
+            if (currentMode !== 'fit' && currentMode !== 'remote') return;
+            const w = Math.max(640, Math.floor(host.clientWidth));
+            const h = Math.max(480, Math.floor(host.clientHeight));
+            if (!w || !h) return;
+            if (w === lastRemoteW && h === lastRemoteH) return;
+            const currentW = Number(display.getWidth?.()) || 0;
+            const currentH = Number(display.getHeight?.()) || 0;
+            if (Math.abs(w - currentW) < 8 && Math.abs(h - currentH) < 8) {
+              lastRemoteW = w;
+              lastRemoteH = h;
+              return;
+            }
+            lastRemoteW = w;
+            lastRemoteH = h;
+            try {
+              client.sendSize(w, h);
+            } catch {}
+          }, 180);
+        };
+
         const applyScale = () => {
           const pct = applyRdpScale(display, host, sessionRef.current.scaleMode, sessionRef.current.zoom);
           if (pct !== null) setEffectiveZoom(pct);
+          scheduleRemoteResize();
         };
         rdpScaleRef.current = applyScale;
         applyScale();
@@ -1012,6 +1054,7 @@ export function SessionWorkspace({
         client.onstatechange = (state: number) => {
           if (cancelled || attempt !== attemptRef.current) return;
           if (state === Guacamole.Client.State.CONNECTED) {
+            rdpConnected = true;
             connectedOnceRef.current = true;
             reconnectCountRef.current = 0;
             if (!startedAtRef.current) startedAtRef.current = Date.now();
@@ -1039,6 +1082,7 @@ export function SessionWorkspace({
                 .catch(() => {});
             }
           } else if (state === Guacamole.Client.State.DISCONNECTED) {
+            rdpConnected = false;
             if (manualRef.current) return;
             scheduleReconnect(lastError || 'RDP 会话已断开');
           }
@@ -1793,16 +1837,14 @@ export function SessionWorkspace({
                 <Square size={12} />
                 <span>1:1</span>
               </button>
-              {session.protocol !== 'rdp' && (
-                <button
-                  className={session.scaleMode === 'remote' ? 'active' : ''}
-                  onClick={() => setScaleMode('remote')}
-                  data-tooltip="远程自适应分辨率"
-                >
-                  <MonitorUp size={14} />
-                  <span>自适应</span>
-                </button>
-              )}
+              <button
+                className={session.scaleMode === 'remote' ? 'active' : ''}
+                onClick={() => setScaleMode('remote')}
+                data-tooltip="远程自适应分辨率"
+              >
+                <MonitorUp size={14} />
+                <span>自适应</span>
+              </button>
             </div>
 
             <div className="header-sep" />

@@ -34,7 +34,8 @@ const check = (name, cond, extra = '') => {
   const port = await page.locator('.connection-modal .field', { hasText: '端口' }).locator('input').first().inputValue();
   const rdpOptions = await page.locator('.connection-modal .form-section', { hasText: 'RDP 选项' }).count();
   const sshSections = await page.locator('.connection-modal .form-section', { hasText: 'SSH 隧道' }).count();
-  check('RDP protocol switch shows RDP options and defaults port 3389', port === '3389' && rdpOptions === 1 && sshSections === 0, JSON.stringify({ port, rdpOptions, sshSections }));
+  const remoteOption = await page.locator('.connection-modal .field', { hasText: '默认画面适配' }).locator('button', { hasText: '远程自适应' }).count();
+  check('RDP protocol switch shows RDP options and defaults port 3389', port === '3389' && rdpOptions === 1 && sshSections === 0 && remoteOption === 1, JSON.stringify({ port, rdpOptions, sshSections, remoteOption }));
 
   const field = (label) => page.locator('.connection-modal .field', { hasText: label }).locator('input, textarea').first();
   await field('连接名称').fill('Windows RDP 测试');
@@ -58,7 +59,8 @@ const check = (name, cond, extra = '') => {
   const errText = (await page.locator('.stage-overlay-error').innerText()).replace(/\n+/g, ' | ');
   check('RDP connection failure shows friendly error overlay', errText.includes('无法连接 RDP 服务'), errText.slice(0, 140));
   const headerBadge = await page.locator('.session-workspace.active .session-title-row .badge').allInnerTexts();
-  check('RDP session header shows RDP badge', headerBadge.some((b) => b.includes('RDP')), JSON.stringify(headerBadge));
+  const scaleButtons = await page.locator('.session-workspace.active .session-scale button').allInnerTexts();
+  check('RDP session header shows RDP badge and adaptive scaling control', headerBadge.some((b) => b.includes('RDP')) && scaleButtons.some((t) => t.includes('自适应')), JSON.stringify({ headerBadge, scaleButtons }));
   await page.screenshot({ path: path.join(art, 'rdp-error.png') });
 
   check('no unexpected console/page errors', errors.length === 0, errors.slice(0, 2).join(' | '));

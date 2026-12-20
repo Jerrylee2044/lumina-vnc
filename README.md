@@ -318,7 +318,7 @@ Debian/Ubuntu 系也可直接从 GitHub Releases 下载 `.deb` 安装包。
 
 - 应用内置 Apache Guacamole 的 `guacd` 与 FreeRDP 2 运行时（位于 `vendor/guacd`，打包后位于 `resources/guacd`），渲染层使用 `guacamole-common-js` 在应用画布内显示远程画面。
 - 主进程为每个 RDP 会话创建本地 WebSocket 代理，完成 Guacamole 协议握手后桥接到 `guacd`，渲染层不直接接触 RDP 凭据。
-- 支持多标签、适应窗口 / 1:1 / 自定义缩放、远程剪贴板同步、特殊按键（Ctrl+Alt+Del、Alt+Tab 等）、截图与 WebM 录制；右侧面板显示 RDP 连接信息。
+- 支持多标签、适应窗口 / 1:1 / 自适应（窗口或侧栏尺寸变化时自动同步远程分辨率）/ 自定义缩放、远程剪贴板同步、特殊按键（Ctrl+Alt+Del、Alt+Tab 等）、截图与 WebM 录制；右侧面板显示 RDP 连接信息。
 - RDP 连接不启用 SFTP 与 Linux 资源监控，右侧会给出提示；如需文件传输可在 Windows 远程桌面内使用 Windows 工具。
 
 ## SFTP 文件浏览
