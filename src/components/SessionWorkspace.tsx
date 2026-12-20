@@ -250,6 +250,11 @@ function friendlyRdpError(message: string): string {
   return `RDP 连接失败：${text}`;
 }
 
+function reconnectLimit(protocol: string, configured: number, hadSession = false): number {
+  const base = Math.max(1, Number(configured) || 1);
+  return protocol === 'rdp' && hadSession ? Math.max(base, 120) : base;
+}
+
 function rdpViewportSize(host: HTMLElement | null): { width: number; height: number } {
   if (!host) return { width: 0, height: 0 };
   const outer = host.parentElement;
@@ -423,7 +428,9 @@ export function SessionWorkspace({
   const scheduleReconnect = useCallback(
     (reasonText: string) => {
       const s = settingsRef.current;
-      const max = s.autoReconnectAttempts;
+      const hadSession = connectedOnceRef.current;
+      const isRdpDrop = sessionRef.current.protocol === 'rdp' && hadSession;
+      const max = reconnectLimit(sessionRef.current.protocol, s.autoReconnectAttempts, hadSession);
       if (!s.autoReconnect || reconnectCountRef.current >= max) {
         const wasConnected = connectedOnceRef.current;
         const message = reasonText || '连接已断开';
@@ -434,7 +441,7 @@ export function SessionWorkspace({
       }
       reconnectCountRef.current += 1;
       const n = reconnectCountRef.current;
-      const delay = Math.min(8000, 800 * 2 ** (n - 1));
+      const delay = Math.min(isRdpDrop ? 4000 : 8000, 800 * 2 ** (n - 1));
       const seconds = delay >= 1000 ? Math.round(delay / 1000) : (delay / 1000).toFixed(1);
       const message = `${reasonText || '连接已断开'} · 将在 ${seconds} 秒后进行第 ${n}/${max} 次重连`;
       latestRef.current.onUpdate({ status: 'reconnecting', error: message });
@@ -524,7 +531,7 @@ export function SessionWorkspace({
     latestRef.current.onUpdate({
       status: retrying ? 'reconnecting' : 'connecting',
       error: retrying
-        ? `正在重新连接（${reconnectCountRef.current}/${settingsRef.current.autoReconnectAttempts}）…`
+        ? `正在重新连接（${reconnectCountRef.current}/${reconnectLimit(sessionRef.current.protocol, settingsRef.current.autoReconnectAttempts, connectedOnceRef.current)}）…`
         : '',
       ...(isFresh ? { width: 0, height: 0, rfbVersion: '', desktopName: '' } : {}),
     });
@@ -840,7 +847,7 @@ export function SessionWorkspace({
     latestRef.current.onUpdate({
       status: retrying ? 'reconnecting' : 'connecting',
       error: retrying
-        ? `正在重新连接（${reconnectCountRef.current}/${settingsRef.current.autoReconnectAttempts}）…`
+        ? `正在重新连接（${reconnectCountRef.current}/${reconnectLimit(sessionRef.current.protocol, settingsRef.current.autoReconnectAttempts, connectedOnceRef.current)}）…`
         : '',
       ...(isFresh ? { width: 0, height: 0, rfbVersion: '', desktopName: s.name } : {}),
     });

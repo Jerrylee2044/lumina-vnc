@@ -274,6 +274,10 @@ class RdpManager {
       if (session.closed) return;
       session.closed = true;
       this.sessions.delete(id);
+      if (reason !== 'local-close' && reason !== 'app-quit') {
+        const tail = this.guacd.logs.slice(-3).join(' | ');
+        console.warn(`[rdp] session closed (${reason})${tail ? `: ${tail}` : ''}`);
+      }
       try {
         session.tcp?.destroy();
       } catch {}
@@ -314,6 +318,22 @@ class RdpManager {
       const tcp = net.createConnection({ host: '127.0.0.1', port: guacdPort });
       session.tcp = tcp;
       tcp.setNoDelay(true);
+      let handshakeTimer = setTimeout(() => {
+        if (handshakeDone || session.closed) return;
+        handshakeError = 'RDP 连接超时，请检查网络连接';
+        try {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(encodeInstruction('error', handshakeError, '519'));
+          }
+        } catch {}
+        try {
+          tcp.destroy();
+        } catch {}
+        try {
+          ws.close(1011, 'rdp timeout');
+        } catch {}
+        finalize('handshake-timeout');
+      }, 20000);
 
       const sendWs = (text) => {
         if (ws.readyState === WebSocket.OPEN) ws.send(text);
@@ -356,6 +376,10 @@ class RdpManager {
 
       const switchToBridge = (extra = '') => {
         handshakeDone = true;
+        if (handshakeTimer) {
+          clearTimeout(handshakeTimer);
+          handshakeTimer = null;
+        }
         if (extra) sendWs(extra);
         tcp.removeListener('data', onHandshakeData);
         tcp.on('data', (chunk) => {
@@ -400,6 +424,10 @@ class RdpManager {
       });
       tcp.on('data', onHandshakeData);
       tcp.on('error', (err) => {
+        if (handshakeTimer) {
+          clearTimeout(handshakeTimer);
+          handshakeTimer = null;
+        }
         if (ws.readyState === WebSocket.OPEN) {
           try {
             ws.send(encodeInstruction('error', `RDP 连接失败：${err.message || '无法连接 RDP 服务'}`, '519'));
@@ -408,6 +436,10 @@ class RdpManager {
         finalize('tcp-error');
       });
       tcp.on('close', () => {
+        if (handshakeTimer) {
+          clearTimeout(handshakeTimer);
+          handshakeTimer = null;
+        }
         if (!session.closed) {
           try {
             ws.close(1011, 'rdp closed');
