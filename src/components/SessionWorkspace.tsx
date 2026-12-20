@@ -863,8 +863,11 @@ export function SessionWorkspace({
     let lastError = '';
     let rdpConnected = false;
     let resizeTimer: number | null = null;
-    let lastRemoteW = 0;
-    let lastRemoteH = 0;
+    let resizeRetryTimer: number | null = null;
+    let resizeTargetW = 0;
+    let resizeTargetH = 0;
+    let resizeTries = 0;
+    let lastResizeAt = 0;
 
     const focusHandler = () => {
       try {
@@ -877,6 +880,10 @@ export function SessionWorkspace({
       if (resizeTimer) {
         window.clearTimeout(resizeTimer);
         resizeTimer = null;
+      }
+      if (resizeRetryTimer) {
+        window.clearTimeout(resizeRetryTimer);
+        resizeRetryTimer = null;
       }
       try {
         if (mouse) mouse.onmousedown = mouse.onmouseup = mouse.onmousemove = null;
@@ -954,7 +961,51 @@ export function SessionWorkspace({
         displayElement.tabIndex = 0;
         displayElement.style.outline = 'none';
 
-        const scheduleRemoteResize = () => {
+        const attemptRemoteResize = (): boolean => {
+          if (cancelled || !client || !host || !rdpConnected) return false;
+          if (!latestRef.current.active) return false;
+          const currentMode = sessionRef.current.scaleMode;
+          if (currentMode !== 'fit' && currentMode !== 'remote') return false;
+          const viewport = rdpViewportSize(host);
+          const rawW = Math.floor(viewport.width);
+          const rawH = Math.floor(viewport.height);
+          if (rawW <= 0 || rawH <= 0 || host.getClientRects().length === 0) return false;
+          const w = Math.max(640, rawW);
+          const h = Math.max(480, rawH);
+          const currentW = Number(display.getWidth?.()) || 0;
+          const currentH = Number(display.getHeight?.()) || 0;
+          if (Math.abs(w - currentW) < 2 && Math.abs(h - currentH) < 2) {
+            resizeTries = 0;
+            resizeTargetW = w;
+            resizeTargetH = h;
+            return false;
+          }
+          if (resizeTargetW !== w || resizeTargetH !== h) {
+            resizeTargetW = w;
+            resizeTargetH = h;
+            resizeTries = 0;
+          }
+          const now = Date.now();
+          if (resizeTries >= 3 || (resizeTries > 0 && now - lastResizeAt < 800)) return false;
+          resizeTries += 1;
+          lastResizeAt = now;
+          try {
+            client.sendSize(w, h);
+          } catch {}
+          if (resizeRetryTimer) window.clearTimeout(resizeRetryTimer);
+          resizeRetryTimer = window.setTimeout(() => {
+            resizeRetryTimer = null;
+            if (cancelled || !rdpConnected) return;
+            const curW = Number(display.getWidth?.()) || 0;
+            const curH = Number(display.getHeight?.()) || 0;
+            if (Math.abs(resizeTargetW - curW) >= 2 || Math.abs(resizeTargetH - curH) >= 2) {
+              attemptRemoteResize();
+            }
+          }, 900);
+          return true;
+        };
+
+        const scheduleRemoteResize = (delay = 180) => {
           if (resizeTimer) {
             window.clearTimeout(resizeTimer);
             resizeTimer = null;
@@ -964,30 +1015,8 @@ export function SessionWorkspace({
           if (!client || !host || cancelled) return;
           resizeTimer = window.setTimeout(() => {
             resizeTimer = null;
-            if (cancelled || !client || !host || !rdpConnected) return;
-            if (!latestRef.current.active) return;
-            const currentMode = sessionRef.current.scaleMode;
-            if (currentMode !== 'fit' && currentMode !== 'remote') return;
-            const viewport = rdpViewportSize(host);
-            const rawW = Math.floor(viewport.width);
-            const rawH = Math.floor(viewport.height);
-            if (rawW <= 0 || rawH <= 0 || host.getClientRects().length === 0) return;
-            const w = Math.max(640, rawW);
-            const h = Math.max(480, rawH);
-            if (w === lastRemoteW && h === lastRemoteH) return;
-            const currentW = Number(display.getWidth?.()) || 0;
-            const currentH = Number(display.getHeight?.()) || 0;
-            if (Math.abs(w - currentW) < 8 && Math.abs(h - currentH) < 8) {
-              lastRemoteW = w;
-              lastRemoteH = h;
-              return;
-            }
-            lastRemoteW = w;
-            lastRemoteH = h;
-            try {
-              client.sendSize(w, h);
-            } catch {}
-          }, 180);
+            attemptRemoteResize();
+          }, delay);
         };
 
         const applyScale = () => {
