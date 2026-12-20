@@ -916,8 +916,8 @@ export function SessionWorkspace({
         if (!s.connectionId) throw new Error('RDP 连接需要先保存为常用连接并填写主机、用户名与密码');
         const opened = await window.lumina.rdp.open({
           connectionId: s.connectionId,
-          width: target.clientWidth || 1280,
-          height: target.clientHeight || 800,
+          width: target.clientWidth || s.width || 1280,
+          height: target.clientHeight || s.height || 800,
         });
         if (cancelled) {
           window.lumina.rdp.close(opened.rdpId).catch(() => {});
@@ -956,11 +956,14 @@ export function SessionWorkspace({
           resizeTimer = window.setTimeout(() => {
             resizeTimer = null;
             if (cancelled || !client || !host || !rdpConnected) return;
+            if (!latestRef.current.active) return;
             const currentMode = sessionRef.current.scaleMode;
             if (currentMode !== 'fit' && currentMode !== 'remote') return;
-            const w = Math.max(640, Math.floor(host.clientWidth));
-            const h = Math.max(480, Math.floor(host.clientHeight));
-            if (!w || !h) return;
+            const rawW = Math.floor(host.clientWidth);
+            const rawH = Math.floor(host.clientHeight);
+            if (rawW <= 0 || rawH <= 0 || host.getClientRects().length === 0) return;
+            const w = Math.max(640, rawW);
+            const h = Math.max(480, rawH);
             if (w === lastRemoteW && h === lastRemoteH) return;
             const currentW = Number(display.getWidth?.()) || 0;
             const currentH = Number(display.getHeight?.()) || 0;
