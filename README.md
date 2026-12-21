@@ -235,6 +235,18 @@ Debian/Ubuntu 系也可直接从 GitHub Releases 下载 `.deb` 安装包。
 
 > 打包便携版 AppImage：`npm run dist`，产物位于 `release/Lumina-VNC-1.2.0-x86_64.AppImage`；Debian 安装包使用 `npm run dist:deb`（需要网络下载 electron-builder 的打包工具）。
 
+### 构建 Windows 安装包
+
+在 Linux 上可直接交叉构建 Windows x64 NSIS 安装器：
+
+```bash
+npm run dist:win          # 生成 release/Lumina-VNC-Setup-1.2.0-x64.exe
+```
+
+安装器支持自选安装目录、桌面快捷方式与开始菜单快捷方式，未配置代码签名证书时 Windows 可能显示 SmartScreen 提示。
+
+> Windows 版内置 VNC、SSH 终端、SFTP 与远程资源监控；由于 Apache Guacamole `guacd` / FreeRDP 运行时仅随 Linux 版打包，Windows 版暂不支持 RDP 会话（选择 RDP 会给出明确提示）。
+
 ## 快速上手
 
 1. **新建连接**：点击左侧“新建连接”，填写主机、端口、分组、标签、备注，按需填写用户名与密码。
@@ -462,7 +474,7 @@ A：通过“设置 → 数据与安全 → 导出配置”导出连接与设置
 - 远程资源监控目前面向 Linux 远端（读取 `/proc/stat`、`/proc/meminfo`、`df` 和 `/proc/loadavg`），需要连接具备可用的 SSH 访问；磁盘统计针对根分区 `/`。
 - 快速连接（未保存为连接）和演示桌面不会采集远程资源；保存连接后可在编辑器中配置独立 SSH 监控，或直接启用 SSH 隧道自动复用其配置。
 - SFTP 依赖连接的 SSH 访问配置，快速连接与演示桌面不会启用 SFTP；SFTP 上传同名文件会覆盖远端文件，暂不支持远端删除/重命名/权限调整，也不支持断点续传。
-- RDP 当前通过 guacd/FreeRDP 2 提供画面、键鼠与剪贴板，暂不支持音频播放、磁盘重定向（文件拖放）与打印机重定向；RDP 会话不支持 SFTP 与远程 Linux 资源监控。
+- RDP 当前通过 guacd/FreeRDP 2 提供画面、键鼠与剪贴板，暂不支持音频播放、磁盘重定向（文件拖放）与打印机重定向；RDP 会话不支持 SFTP 与远程 Linux 资源监控。Windows 安装包暂未内置 Guacamole/FreeRDP 运行时，RDP 会话目前仅在 Linux 版可用。
 - RDP 引擎随应用打包，但仍依赖系统基础图形库（如 libcairo2、libjpeg、libpng、libssl 等）；Debian/Ubuntu 桌面环境通常已内置。
 
 ## 开发与测试

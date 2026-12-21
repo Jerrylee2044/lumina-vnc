@@ -26,7 +26,8 @@
     "test:monitor": "node scripts/e2e-monitor.cjs",
     "dist:deb": "npm run build && electron-builder --linux deb",
     "test:rdp": "node scripts/e2e-rdp.cjs",
-    "test:ssh": "node scripts/e2e-ssh.cjs"
+    "test:ssh": "node scripts/e2e-ssh.cjs",
+    "dist:win": "npm run build && node scripts/patch-builder-win.cjs && electron-builder --win nsis --x64 --config.npmRebuild=false"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",
@@ -88,14 +89,40 @@
           "StartupWMClass": "lumina-vnc"
         }
       },
-      "maintainer": "Lumina VNC <177781917+Jerrylee2044@users.noreply.github.com>"
+      "maintainer": "Lumina VNC <177781917+Jerrylee2044@users.noreply.github.com>",
+      "extraResources": [
+        {
+          "from": "vendor/guacd",
+          "to": "guacd"
+        }
+      ]
     },
     "artifactName": "Lumina-VNC-${version}-${arch}.${ext}",
-    "extraResources": [
-      {
-        "from": "vendor/guacd",
-        "to": "guacd"
-      }
-    ]
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "requestedExecutionLevel": "asInvoker"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Lumina VNC",
+      "uninstallDisplayName": "Lumina VNC ${version}",
+      "artifactName": "Lumina-VNC-Setup-${version}-${arch}.${ext}",
+      "deleteAppDataOnUninstall": false
+    },
+    "toolsets": {
+      "wine": "1.0.1"
+    }
   }
 }

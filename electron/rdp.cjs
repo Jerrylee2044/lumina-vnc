@@ -120,6 +120,9 @@ class GuacdProcess {
       const binary = path.join(root, 'bin', 'guacd');
       const libDir = path.join(root, 'lib');
       if (!fs.existsSync(binary)) {
+        if (process.platform === 'win32') {
+          throw new Error('当前 Windows 版暂未内置 RDP 引擎，请使用 VNC 或 SSH 连接；RDP 功能请在 Linux 版中使用。');
+        }
         throw new Error(`RDP 引擎缺失：找不到 ${binary}，请确认已随应用打包 guacd 资源`);
       }
       const port = await findFreePort();
