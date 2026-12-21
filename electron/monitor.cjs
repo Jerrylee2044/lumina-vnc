@@ -4,6 +4,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { Client } = require('ssh2');
 const { friendlySshError } = require('./ssh-forward.cjs');
+const { connectSshWithJump, closeSshClient } = require('./ssh-connect.cjs');
 
 const POLL_INTERVAL_MS = 2000;
 const SLOW_POLL_EVERY = 5;
@@ -101,77 +102,7 @@ class RemoteMonitorManager {
     if (!host) throw new Error('资源监控未配置 SSH 主机');
     if (!user) throw new Error('资源监控未配置 SSH 用户名');
 
-    const authMode = config.authMode === 'password' ? 'password' : 'key';
-    const connectOptions = {
-      host,
-      port,
-      username: user,
-      readyTimeout: 15000,
-      keepaliveInterval: 15000,
-      keepaliveCountMax: 3,
-      tryKeyboard: true,
-    };
-
-    if (authMode === 'password') {
-      const password = String(config.password || '');
-      if (!password) throw new Error('资源监控未填写 SSH 密码，请在连接编辑器中补充');
-      connectOptions.password = password;
-    } else {
-      const keyPath = expandHome(config.keyPath);
-      let privateKey = '';
-      if (keyPath) {
-        try {
-          privateKey = fs.readFileSync(keyPath, 'utf8');
-        } catch {
-          throw new Error(`SSH 私钥文件不存在或无法读取：${keyPath}`);
-        }
-      }
-      if (privateKey) {
-        connectOptions.privateKey = privateKey;
-      } else if (process.env.SSH_AUTH_SOCK) {
-        connectOptions.agent = process.env.SSH_AUTH_SOCK;
-      } else {
-        throw new Error('资源监控使用密钥认证时必须填写私钥路径或启用 ssh-agent');
-      }
-    }
-
-    const client = new Client();
-    await new Promise((resolve, reject) => {
-      let settled = false;
-      const finish = (err) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        if (err) {
-          try {
-            client.end();
-          } catch {}
-          reject(err);
-        } else {
-          resolve();
-        }
-      };
-      const timer = setTimeout(() => {
-        finish(Object.assign(new Error('SSH 连接超时'), { code: 'ETIMEDOUT' }));
-      }, 19000);
-      client.once('ready', () => finish(null));
-      client.once('error', (err) => {
-        const error = new Error(friendlySshError(err, host, port));
-        error.friendly = error.message;
-        finish(error);
-      });
-      client.once('close', () => {
-        if (!settled) finish(Object.assign(new Error('SSH 连接在就绪前被关闭'), { code: 'ECONNRESET' }));
-      });
-      client.once('keyboard-interactive', (_name, _instructions, _lang, prompts, finishPrompt) => {
-        finishPrompt(prompts.map(() => String(config.password || '')));
-      });
-      try {
-        client.connect(connectOptions);
-      } catch (err) {
-        finish(err);
-      }
-    });
+    const client = await connectSshWithJump(config, '资源监控 ');
 
     const id = crypto.randomUUID();
     const session = {
@@ -307,7 +238,7 @@ class RemoteMonitorManager {
     session.timer = null;
     this.sessions.delete(session.id);
     try {
-      session.client.end();
+      closeSshClient(session.client);
     } catch {}
   }
 

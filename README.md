@@ -7,9 +7,9 @@
 ![Electron](https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white)
 ![noVNC](https://img.shields.io/badge/noVNC-1.7-6c63ff.svg)
-![Version](https://img.shields.io/badge/version-1.1.4-8b7bff.svg)
+![Version](https://img.shields.io/badge/version-1.2.0-8b7bff.svg)
 
-Lumina VNC 是一款基于 **Electron + React + noVNC + Guacamole/FreeRDP** 的现代远程桌面客户端，支持 VNC 与 RDP（Windows 远程桌面）。它把命令行工具的强大能力装进一个精致、顺手的桌面应用：多标签会话、X509Plain/TLS、SSH 隧道、一键初始化远程桌面、远程资源监控、灵活缩放与画质控制、剪贴板同步、全分辨率截图、WebM 会话录制、命令面板与主题系统。
+Lumina VNC 是一款基于 **Electron + React + noVNC + Guacamole/FreeRDP + xterm.js** 的现代远程连接客户端，支持 VNC、RDP（Windows 远程桌面）与 SSH（交互式终端）。它把命令行工具的强大能力装进一个精致、顺手的桌面应用：多标签会话、X509Plain/TLS、SSH 终端、跳板机、主机指纹校验、一键初始化远程桌面、远程资源监控、SFTP、灵活缩放与画质控制、剪贴板同步、全分辨率截图、WebM / asciicast 会话录制、命令面板与主题系统。
 
 ![Lumina VNC 工作台](docs/screenshots/home.png)
 
@@ -25,6 +25,7 @@ Lumina VNC 是一款基于 **Electron + React + noVNC + Guacamole/FreeRDP** 的�
 - [远程资源监控](#远程资源监控)
 - [SFTP 文件浏览](#sftp-文件浏览)
 - [RDP 远程桌面（Windows）](#rdp-远程桌面windows)
+- [SSH 终端](#ssh-终端)
 - [会话内操作与快捷键](#会话内操作与快捷键)
 - [数据与安全](#数据与安全)
 - [常见问题与排查](#常见问题与排查)
@@ -42,6 +43,10 @@ Lumina VNC 是一款基于 **Electron + React + noVNC + Guacamole/FreeRDP** 的�
 - **多标签会话**：同时连接多台主机，后台标签保持连接；支持断线自动重连（次数可配置）与手动重连。
 - **完整 VNC 协议能力**：基于 noVNC 1.7，支持 Raw、CopyRect、RRE、Hextile、Zlib、Tight、TightPNG、ZRLE、JPEG 等编码，以及 DesktopSize / ExtendedDesktopSize、本地光标、QEMU 扩展键、XVP、Extended Clipboard 等扩展。
 - **RDP（Windows 远程桌面）**：支持连接 Windows 7/10/11/Server 的远程桌面，支持 NLA / TLS / RDP 安全层与自签证书，内置 Guacamole + FreeRDP 引擎在应用内渲染，复用多标签、缩放、剪贴板、截图与录制能力。
+- **SSH 终端**：支持密码、私钥（含口令）、ssh-agent 与 keyboard-interactive 认证；首次连接确认 SSH 主机指纹并保存到本地 `known_hosts`，指纹变更时明确警告；支持单跳跳板机（ProxyJump）、多标签、断线重连与终端尺寸自适应。
+- **终端工具栏**：xterm.js 交互式终端，支持 256 色/真彩色、CJK 宽字符、终端搜索、复制粘贴、字号缩放、清屏、滚动缓冲设置、终端输出导出与 asciinema `.cast` 录制。
+- **多会话同步输入**：开启“同步输入”后，键盘输入会广播到所有已连接的 SSH 终端标签，便于批量执行命令。
+- **连接模板**：新建连接提供 VNC 标准、RDP Windows、SSH 终端、SSH 跳板机四种模板，一键填充协议、端口与终端选项。
 - **X509Plain（TLS + 用户名密码）**：针对 TigerVNC 的 X509Plain 安全类型，主进程代理完成 VeNCrypt 协商、SNI、X509 CA 证书链校验与 TLS 卸载，再透明桥接给 noVNC。
 - **SSH 隧道**：支持 OpenSSH 密钥、ssh-agent，或应用内 `ssh2` 账号密码认证（无需预先配置公钥）；隧道失败时给出明确错误信息。
 - **一键初始化远程桌面**：输入 SSH 主机、端口、账号与密码，向导自动登录远程主机，检测系统与依赖，安装并配置 TigerVNC 与桌面环境，生成随机 8 位 VNC 密码，配置 systemd 开机自启，将连接与凭据保存到本地并可直接通过 SSH 隧道连接。
@@ -67,7 +72,7 @@ Lumina VNC 是一款基于 **Electron + React + noVNC + Guacamole/FreeRDP** 的�
 
 - **现代界面**：深色 / 浅色 / 跟随系统三种主题，5 种强调色，毛玻璃面板、流畅动效、响应式布局；全屏模式沉浸显示，工具栏自动隐藏。
 - **命令面板**：`Ctrl+K` 搜索连接、会话与操作（新建连接、初始化远程桌面、切换主题、打开演示桌面等）。
-- **快速连接**：支持 `host:port`、`user@host`、`host:display`，也可通过命令行参数直接传入目标。
+- **快速连接**：支持 `host:port`、`user@host`、`host:display`、`ssh://user@host:22`、`rdp://host:3389`，也可通过命令行参数直接传入目标。
 - **演示桌面**：内置本地演示服务，无需服务器即可体验全部功能；侧栏入口可关闭并在“设置 → 交互体验”重新打开或直接启动。
 - **凭据安全**：优先使用系统密钥环（Electron `safeStorage`）加密保存密码；不可用时自动回退为本地基础保护并在界面明确提示。
 
@@ -89,9 +94,13 @@ Lumina VNC 是一款基于 **Electron + React + noVNC + Guacamole/FreeRDP** 的�
 | --- | --- |
 | ![命令面板](docs/screenshots/commands.png) | ![全屏](docs/screenshots/fullscreen.png) |
 
-| RDP 连接配置（Windows） |
-| --- |
-| ![RDP 连接配置](docs/screenshots/rdp.png) |
+| RDP 连接配置（Windows） | SSH 连接配置 |
+| --- | --- |
+| ![RDP 连接配置](docs/screenshots/rdp.png) | ![SSH 连接配置](docs/screenshots/ssh-modal.png) |
+
+| SSH 交互式终端（含 SFTP 与资源监控联动） | 主机指纹确认 |
+| --- | --- |
+| ![SSH 终端](docs/screenshots/ssh-terminal.png) | ![主机指纹确认](docs/screenshots/ssh-hostkey.png) |
 
 | 一键初始化远程桌面 |
 | --- |
@@ -117,9 +126,10 @@ Lumina VNC 是一款基于 **Electron + React + noVNC + Guacamole/FreeRDP** 的�
 | 图标与字体 | lucide-react、Inter、JetBrains Mono | 矢量图标与本地打包字体 |
 | VNC 协议 | noVNC 1.7（`@novnc/novnc`） | RFB 协议协商、画面渲染、键鼠与剪贴板 |
 | RDP 协议 | Apache Guacamole 1.3 (`guacd`) + FreeRDP 2 + `guacamole-common-js` | 通过本地代理在应用内渲染 Windows 远程桌面 |
+| SSH 终端 | `ssh2` + `@xterm/xterm` + Fit/Search/WebLinks addons | 主进程 PTY 通道、跳板机转发、主机指纹校验与终端渲染 |
 | 本地代理 | Node.js `net` / `tls` / `crypto` / `stream` + `ws` | `127.0.0.1` 随机端口 WebSocket 代理与流量统计 |
 | X509Plain | 自研 VeNCrypt 桥接 | 协商、SNI、CA 证书链校验、TLS 卸载与认证中转 |
-| SSH 能力 | OpenSSH + `ssh2` | 密钥/agent 隧道、账号密码隧道、初始化部署、资源监控、SFTP 文件浏览 |
+| SSH 能力 | OpenSSH + `ssh2` | 交互式终端、跳板机、密钥/agent/密码认证、隧道、初始化部署、资源监控、SFTP 文件浏览 |
 | 媒体能力 | `MediaRecorder`、Electron `clipboard`、`pngjs` | WebM 录制、剪贴板、PNG 处理 |
 | 本地存储 | JSON + Electron `safeStorage` | 配置、历史与加密凭据 |
 | 打包发布 | electron-builder 26 | `linux-unpacked` 目录与 AppImage |
@@ -144,6 +154,7 @@ flowchart LR
     TUN["SSH 隧道（OpenSSH / ssh2）"]
     MON["远程资源监控（ssh2）"]
     SFTP["SFTP 文件浏览（ssh2）"]
+    TERM["SSH 终端（ssh2 + xterm.js）"]
     RDP["RDP 引擎（guacd / FreeRDP）"]
     PROV["一键初始化 Provisioner"]
     STORE["Store · safeStorage"]
@@ -158,6 +169,7 @@ flowchart LR
   PROXY --> TUN --> REMOTE
   MON --> REMOTE
   SFTP --> REMOTE
+  TERM --> REMOTE
   RDP --> REMOTE
   PROV --> REMOTE
   STORE --> Main
@@ -203,8 +215,8 @@ npm run dist:dir          # 生成 release/linux-unpacked
 ### 构建 Debian 安装包
 
 ```bash
-npm run dist:deb          # 生成 release/Lumina-VNC-1.1.4-amd64.deb
-sudo dpkg -i release/Lumina-VNC-1.1.4-amd64.deb
+npm run dist:deb          # 生成 release/Lumina-VNC-1.2.0-amd64.deb
+sudo dpkg -i release/Lumina-VNC-1.2.0-amd64.deb
 ```
 
 Debian/Ubuntu 系也可直接从 GitHub Releases 下载 `.deb` 安装包。
@@ -221,7 +233,7 @@ Debian/Ubuntu 系也可直接从 GitHub Releases 下载 `.deb` 安装包。
 ./scripts/uninstall-local.sh
 ```
 
-> 打包便携版 AppImage：`npm run dist`，产物位于 `release/Lumina-VNC-1.1.4-x86_64.AppImage`；Debian 安装包使用 `npm run dist:deb`（需要网络下载 electron-builder 的打包工具）。
+> 打包便携版 AppImage：`npm run dist`，产物位于 `release/Lumina-VNC-1.2.0-x86_64.AppImage`；Debian 安装包使用 `npm run dist:deb`（需要网络下载 electron-builder 的打包工具）。
 
 ## 快速上手
 
@@ -321,6 +333,28 @@ Debian/Ubuntu 系也可直接从 GitHub Releases 下载 `.deb` 安装包。
 - 支持多标签、适应窗口 / 1:1 / 自适应（窗口或侧栏尺寸变化时自动同步远程分辨率）/ 自定义缩放、远程剪贴板同步、特殊按键（Ctrl+Alt+Del、Alt+Tab 等）、截图与 WebM 录制；右侧面板显示 RDP 连接信息。
 - RDP 连接不启用 SFTP 与 Linux 资源监控，右侧会给出提示；如需文件传输可在 Windows 远程桌面内使用 Windows 工具。
 
+## SSH 终端
+
+在“新建连接”的 **远程协议** 中选择 **SSH（终端）**，或在“连接模板”中点击 **SSH 终端 / SSH 跳板机**，即可打开交互式 SSH 终端。
+
+| 字段 | 说明 |
+| --- | --- |
+| 主机地址 / 端口 | 目标主机与 SSH 端口，默认 `22` |
+| SSH 用户名 | 远端登录用户名 |
+| 认证方式 | 账号密码（默认）或私钥 / ssh-agent；私钥可填写口令，也支持 keyboard-interactive 登录 |
+| 终端字号 / 滚动缓冲 / TERM | 默认 `14px`、`5000` 行、`xterm-256color` |
+| 跳板机（ProxyJump） | 可配置跳板机主机、端口、用户名及密码 / 私钥认证；终端、SFTP 与资源监控都会复用跳板机 |
+
+功能说明：
+
+- **主机指纹校验**：首次连接弹出确认窗口，展示主机、密钥算法与 `SHA256` 指纹；确认后写入用户数据目录的 `known_hosts.json`。服务器指纹变化时会显示高风险警告，避免中间人攻击。
+- **交互式终端**：基于 xterm.js，支持全屏程序（vim/top/htop/tmux）、256 色 / 真彩色、CJK 宽字符、鼠标事件、终端搜索、复制粘贴、字号缩放、清屏、滚动缓冲与窗口/侧栏尺寸变化时的 PTY 行列同步。
+- **会话稳定**：已连接后的网络抖动会触发最多 120 次自动重连（重试间隔上限 4 秒），重连后自动重新建立 Shell；首次连接失败按设置的重试次数处理。
+- **SFTP 与资源监控联动**：SSH 会话建立后左侧边栏自动切换到 SFTP 并复用同一凭据浏览/上传/下载文件；右侧“远程资源”展示 CPU、内存、硬盘与负载。
+- **终端录制与导出**：工具栏支持将终端输出录制为 asciinema v2 `.cast` 文件，或把当前终端缓冲区导出为文本文件。
+- **同步输入（广播命令）**：工具栏的广播按钮开启后，键盘输入会同时发送到所有已连接的 SSH 终端会话，适合批量维护多台主机。
+- **右侧快捷键**：SSH 会话的“发送特殊按键”提供 Ctrl+C、Ctrl+D、Ctrl+L、Ctrl+Z、Esc、Tab 快捷发送。
+
 ## SFTP 文件浏览
 
 连接成功后，左侧边栏会自动连接 SFTP 并切换到 **SFTP** 文件视图，无需额外登录。
@@ -337,7 +371,7 @@ Debian/Ubuntu 系也可直接从 GitHub Releases 下载 `.deb` 安装包。
 
 ### 凭据与连接规则
 
-- SFTP 复用连接的 SSH 访问配置，不额外保存密码：
+- SFTP 复用连接的 SSH 访问配置（SSH 终端会话直接复用其登录凭据与跳板机），不额外保存密码：
   - 连接启用了“独立 SSH 监控配置”时，优先使用该 SSH 账号；
   - 否则使用“SSH 隧道”的 SSH 账号（密钥 / ssh-agent 或账号密码）。
 - 当前连接既没有 SSH 隧道也没有独立监控 SSH 账号时，SFTP 面板会显示“无法开启 SFTP”，并提供 **重试** 与 **配置连接** 按钮，引导到连接编辑器补充 SSH 信息。
@@ -383,6 +417,7 @@ Debian/Ubuntu 系也可直接从 GitHub Releases 下载 `.deb` 安装包。
 - 所有渲染层能力通过 `contextBridge` 暴露的最小 IPC 接口访问，渲染进程禁用 Node.js 集成并启用上下文隔离。
 - 资源监控只执行读取 `/proc/stat`、`/proc/meminfo`、`df -Pk /` 与 `/proc/loadavg` 的只读命令，不会修改远端系统。
 - SFTP 复用已加密保存的 SSH 凭据（`ssh.passwordEnc` / `monitorPasswordEnc`），不会把密码传给渲染进程；上传操作受远端 SSH 账号文件权限限制。
+- SSH 终端的私钥口令（`terminal.keyPassphraseEnc`）、跳板机密码（`terminal.jumpPasswordEnc`）与跳板机私钥口令（`terminal.jumpKeyPassphraseEnc`）同样使用系统密钥环加密；SSH 主机指纹仅保存 SHA256 指纹到 `known_hosts.json`，不保存私钥或密码。
 
 ## 性能与后台节流
 
@@ -440,9 +475,10 @@ npm run test:reconnect     # 断线自动重连、SSH 错误提示（7 项）
 npm run test:x509          # 本地模拟 X509Plain 服务器：SNI/CA/认证失败重试/探测（15 项）
 npm run test:monitor       # 模拟 SSH 服务器：远程资源监控采集、自适应轮询与面板显示（9 项）
 npm run test:rdp           # RDP 连接表单、凭据保存、错误提示与连接流程（6 项）
+npm run test:ssh           # SSH 终端：指纹确认、xterm 交互、重连、SFTP、广播输入、跳板机（14 项）
 npm run test:provision     # 一键初始化远程桌面端到端测试（需要可 SSH 登录的测试目标）
 npm run test:packaged      # 已安装的打包版本冒烟测试（3 项，需先 install-local.sh）
-npm test                   # 前六项串行执行（共 95 项）
+npm test                   # 前七项串行执行（共 109 项）
 npm run mock-vnc -- --port 5901 --auth vnc --fail-first
 ```
 
@@ -457,6 +493,7 @@ npm run mock-vnc -- --port 5901 --auth vnc --fail-first
 - `electron/demo-server.cjs` 提供应用内“演示桌面”与测试用模拟 RFB 服务器，支持 None 认证、VNC 密码认证（`auth: 'vnc'`）以及“首次认证失败”模式（`failFirstAuth: true`）；支持像素格式协商、Raw 编码整帧更新、光标伪编码（-239）、PointerEvent / KeyEvent / ClientCutText 记录，便于断言真实协议交互。
 - `scripts/mock-x509-server.cjs` 在内存中生成自签 ECDSA 证书（`CA:FALSE`，SAN `consoleser/localhost`），要求 SNI=`localhost`，完整模拟 VeNCrypt 协商、TLS 升级、Plain 认证与拒绝错误密码，可用于离线验证 X509Plain 桥接。
 - `scripts/e2e-monitor.cjs` 使用 `ssh2` Server 模拟 SSH 监控目标，验证资源采集、加密存储、面板层级与折叠状态。
+- `scripts/e2e-ssh.cjs` 使用两个 `ssh2` Server 模拟目标主机与跳板机，验证主机指纹确认与持久化、xterm 输入输出、PTY resize、断线重连、SFTP 入口、多会话广播输入与跳板机转发。
 
 ## 项目结构
 
@@ -472,6 +509,8 @@ lumina-vnc/
 │   ├── ssh-forward.cjs        # 应用内 ssh2 密码认证隧道转发
 │   ├── monitor.cjs            # 只读 SSH 远程资源监控（CPU / 内存 / 磁盘 / 负载）
 │   ├── sftp.cjs               # SSH SFTP 文件浏览、上传与递归下载
+│   ├── ssh-terminal.cjs       # SSH 交互式终端：PTY、跳板机、主机指纹校验、广播输入
+│   ├── ssh-connect.cjs        # SFTP/监控共用的 SSH 连接与跳板机转发辅助
 │   ├── rdp.cjs                # RDP 引擎管理：guacd 启动、Guacamole 握手与本地 WebSocket 代理
 │   ├── provision.cjs          # 一键初始化：远程检测、安装 TigerVNC 与桌面、systemd、保存连接
 │   ├── diagnostics.cjs        # VNC 握手指南/延迟/X509Plain TLS 探测
@@ -479,7 +518,7 @@ lumina-vnc/
 │   └── assets/                # 演示桌面图与图标
 ├── src/
 │   ├── App.tsx                # 应用状态、标签页、快捷键、命令面板
-│   ├── components/            # 侧栏、SFTP 文件面板、工作台、会话、弹窗、初始化向导、Toast 等
+│   ├── components/            # 侧栏、SFTP 面板、SSH 终端 TerminalPane、工作台、会话、弹窗、初始化向导、Toast 等
 │   ├── lib/                   # 地址解析、格式化、VNC 按键
 │   ├── styles/                # 设计变量与各模块样式（含 sftp.css）
 │   └── types.ts

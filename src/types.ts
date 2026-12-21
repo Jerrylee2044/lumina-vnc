@@ -3,7 +3,7 @@ export type ThemeMode = 'dark' | 'light' | 'system';
 export type AccentName = 'aurora' | 'ocean' | 'sunset' | 'emerald' | 'gold';
 export type SecurityMode = 'auto' | 'x509plain';
 
-export type TransferProtocol = 'vnc' | 'rdp';
+export type TransferProtocol = 'vnc' | 'rdp' | 'ssh';
 
 export interface RdpConfig {
   domain: string;
@@ -15,6 +15,53 @@ export const DEFAULT_RDP: RdpConfig = {
   domain: '',
   security: 'any',
   ignoreCert: true,
+};
+
+export interface SshJumpConfig {
+  enabled: boolean;
+  host: string;
+  port: number;
+  user: string;
+  authMode: 'key' | 'password';
+  keyPath: string;
+  hasPassword?: boolean;
+  password?: string;
+  clearPassword?: boolean;
+  hasKeyPassphrase?: boolean;
+  keyPassphrase?: string;
+  clearKeyPassphrase?: boolean;
+}
+
+export interface SshTerminalConfig {
+  authMode: 'key' | 'password';
+  keyPath: string;
+  hasKeyPassphrase?: boolean;
+  keyPassphrase?: string;
+  clearKeyPassphrase?: boolean;
+  fontSize: number;
+  scrollback: number;
+  term: string;
+  jump: SshJumpConfig;
+}
+
+export const DEFAULT_JUMP: SshJumpConfig = {
+  enabled: false,
+  host: '',
+  port: 22,
+  user: '',
+  authMode: 'password',
+  keyPath: '',
+  hasPassword: false,
+};
+
+export const DEFAULT_TERMINAL: SshTerminalConfig = {
+  authMode: 'password',
+  keyPath: '',
+  hasKeyPassphrase: false,
+  fontSize: 14,
+  scrollback: 5000,
+  term: 'xterm-256color',
+  jump: { ...DEFAULT_JUMP },
 };
 
 export interface SshConfig {
@@ -62,6 +109,7 @@ export interface Connection {
   ssh: SshConfig;
   monitor: MonitorConfig;
   rdp: RdpConfig;
+  terminal: SshTerminalConfig;
   securityMode: SecurityMode;
   caCertPath: string;
   hasPassword: boolean;
@@ -91,6 +139,7 @@ export interface ConnectionInput {
   ssh: SshConfig;
   monitor?: MonitorConfig;
   rdp?: RdpConfig;
+  terminal?: SshTerminalConfig;
   securityMode: SecurityMode;
   caCertPath: string;
   password?: string;
@@ -148,6 +197,7 @@ export interface Session {
   protocol: TransferProtocol;
   ssh: SshConfig;
   rdp: RdpConfig;
+  terminal: SshTerminalConfig;
   securityMode: SecurityMode;
   caCertPath: string;
   isDemo: boolean;
@@ -293,6 +343,49 @@ export interface ProxyClosedEvent {
   stats: { totalRx: number; totalTx: number; elapsedMs: number };
 }
 
+export interface HostKeyInfo {
+  host: string;
+  port: number;
+  fingerprint: string;
+  algorithm?: string;
+  role?: 'target' | 'jump';
+}
+
+export interface SshTermInfo {
+  host: string;
+  port: number;
+  user: string;
+  banner?: string;
+  kex?: string;
+  cipher?: string;
+  mac?: string;
+  serverHostKey?: string;
+  jumpHost?: string;
+  cols?: number;
+  rows?: number;
+}
+
+export interface SshTermOpenResult {
+  ok: boolean;
+  termId?: string;
+  info?: SshTermInfo;
+  code?: 'HOST_KEY_UNKNOWN' | 'HOST_KEY_CHANGED' | 'ERROR';
+  message?: string;
+  hostKey?: HostKeyInfo;
+}
+
+export interface SshTermDataEvent {
+  termId: string;
+  data: string;
+}
+
+export interface SshTermClosedEvent {
+  termId: string;
+  reason: string;
+  message?: string;
+  exitCode?: number | null;
+}
+
 export interface LuminaApi {
   app: {
     info: () => Promise<AppInfo>;
@@ -362,6 +455,16 @@ export interface LuminaApi {
     close: (rdpId: string) => Promise<{ closed: boolean }>;
     onClosed: (cb: (event: { rdpId: string; reason: string }) => void) => () => void;
   };
+  sshTerm: {
+    open: (options: { connectionId: string; cols?: number; rows?: number }) => Promise<SshTermOpenResult>;
+    write: (termId: string, data: string, broadcast?: boolean) => Promise<{ ok: boolean }>;
+    resize: (termId: string, cols: number, rows: number) => Promise<{ ok: boolean }>;
+    close: (termId: string) => Promise<{ closed: boolean }>;
+    trustHostKey: (hostKey: HostKeyInfo) => Promise<{ ok: boolean }>;
+    clearHostKey: (host: string, port: number) => Promise<{ cleared: boolean }>;
+    onData: (cb: (event: SshTermDataEvent) => void) => () => void;
+    onClosed: (cb: (event: SshTermClosedEvent) => void) => () => void;
+  };
   sftp: {
     open: (connectionId: string) => Promise<SftpOpenResult>;
     list: (sftpId: string, path: string) => Promise<SftpListResult>;
@@ -391,6 +494,7 @@ export interface LuminaApi {
     appendRecording: (token: string, bytes: Uint8Array) => Promise<{ ok: boolean }>;
     finishRecording: (token: string, suggestedName: string) => Promise<{ saved: boolean; path?: string }>;
     cancelRecording: (token: string) => Promise<{ canceled: boolean }>;
+    saveText: (text: string, suggestedName: string, extension?: string) => Promise<{ saved: boolean; path?: string }>;
   };
   provision: {
     run: (options: ProvisionOptions) => Promise<ProvisionResult>;

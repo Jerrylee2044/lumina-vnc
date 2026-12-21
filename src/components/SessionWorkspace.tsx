@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import RFB from '@novnc/novnc';
 import Guacamole from 'guacamole-common-js';
+import { Terminal as TerminalIcon } from 'lucide-react';
 import {
   Activity,
   Camera,
@@ -39,7 +40,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import type { Connection, ProxyStats, RemoteMonitorStats, Session, Settings, ViewMode } from '../types';
+import type { Connection, HostKeyInfo, ProxyStats, RemoteMonitorStats, Session, Settings, SshTermInfo, ViewMode } from '../types';
 import {
   endpointLabel,
   errorMessage,
@@ -51,6 +52,8 @@ import {
   scaleModeLabel,
 } from '../lib/format';
 import { SPECIAL_KEY_ACTIONS, VNC_KEYS, sendChord } from '../lib/vncKeys';
+import { Modal } from './Modal';
+import { TerminalPane } from './TerminalPane';
 
 interface AuthRequest {
   types: string[];
@@ -252,7 +255,7 @@ function friendlyRdpError(message: string): string {
 
 function reconnectLimit(protocol: string, configured: number, hadSession = false): number {
   const base = Math.max(1, Number(configured) || 1);
-  return protocol === 'rdp' && hadSession ? Math.max(base, 120) : base;
+  return (protocol === 'rdp' || protocol === 'ssh') && hadSession ? Math.max(base, 120) : base;
 }
 
 function rdpViewportSize(host: HTMLElement | null): { width: number; height: number } {
@@ -333,6 +336,8 @@ export function SessionWorkspace({
   const rdpTunnelRef = useRef<any>(null);
   const rdpHostRef = useRef<HTMLDivElement | null>(null);
   const rdpScaleRef = useRef<(() => void) | null>(null);
+  const sshTermIdRef = useRef<string | null>(null);
+  const sshSizeRef = useRef({ cols: 120, rows: 32 });
   const proxyIdRef = useRef<string | null>(null);
   const attemptRef = useRef(0);
   const manualRef = useRef(false);
@@ -382,6 +387,9 @@ export function SessionWorkspace({
   const [qualityOpen, setQualityOpen] = useState(false);
   const qualityRef = useRef<HTMLDivElement>(null);
   const [effectiveZoom, setEffectiveZoom] = useState<number | null>(null);
+  const [sshTermId, setSshTermId] = useState<string | null>(null);
+  const [sshInfo, setSshInfo] = useState<SshTermInfo | null>(null);
+  const [hostKeyPrompt, setHostKeyPrompt] = useState<{ hostKey: HostKeyInfo; message: string; changed: boolean } | null>(null);
   const [recording, setRecording] = useState(false);
   const [documentVisible, setDocumentVisible] = useState(() => typeof document === 'undefined' || !document.hidden);
   const [clipboardHistory, setClipboardHistory] = useState<string[]>([]);
@@ -429,7 +437,7 @@ export function SessionWorkspace({
     (reasonText: string) => {
       const s = settingsRef.current;
       const hadSession = connectedOnceRef.current;
-      const isRdpDrop = sessionRef.current.protocol === 'rdp' && hadSession;
+      const isDropped = (sessionRef.current.protocol === 'rdp' || sessionRef.current.protocol === 'ssh') && hadSession;
       const max = reconnectLimit(sessionRef.current.protocol, s.autoReconnectAttempts, hadSession);
       if (!s.autoReconnect || reconnectCountRef.current >= max) {
         const wasConnected = connectedOnceRef.current;
@@ -441,7 +449,7 @@ export function SessionWorkspace({
       }
       reconnectCountRef.current += 1;
       const n = reconnectCountRef.current;
-      const delay = Math.min(isRdpDrop ? 4000 : 8000, 800 * 2 ** (n - 1));
+      const delay = Math.min(isDropped ? 4000 : 8000, 800 * 2 ** (n - 1));
       const seconds = delay >= 1000 ? Math.round(delay / 1000) : (delay / 1000).toFixed(1);
       const message = `${reasonText || '连接已断开'} · 将在 ${seconds} 秒后进行第 ${n}/${max} 次重连`;
       latestRef.current.onUpdate({ status: 'reconnecting', error: message });
@@ -508,7 +516,7 @@ export function SessionWorkspace({
   /* ----------------------------- connect lifecycle ----------------------------- */
 
   useEffect(() => {
-    if (sessionRef.current.protocol === 'rdp') return;
+    if (sessionRef.current.protocol !== 'vnc') return;
     const attempt = ++attemptRef.current;
     let cancelled = false;
     manualRef.current = false;
@@ -1152,6 +1160,150 @@ export function SessionWorkspace({
     };
   }, [session.protocol, connectNonce, latestRef, recordHistory, scheduleReconnect]);
 
+  /* ----------------------------- SSH terminal lifecycle ----------------------------- */
+
+  useEffect(() => {
+    if (session.protocol !== 'ssh') return;
+    const attempt = ++attemptRef.current;
+    let cancelled = false;
+    manualRef.current = false;
+    securityHandledRef.current = false;
+    authFailedRef.current = false;
+    fatalRef.current = false;
+    proxyClosedRef.current = null;
+
+    const isFresh = freshRef.current;
+    freshRef.current = false;
+    if (isFresh) {
+      startedAtRef.current = null;
+      connectedOnceRef.current = false;
+      historyRecordedRef.current = false;
+      pendingSaveRef.current = null;
+    }
+
+    const s = sessionRef.current;
+    if (!s.connectionId) {
+      latestRef.current.onUpdate({ status: 'error', error: 'SSH 快捷连接请先保存为常用连接并填写认证信息' });
+      return;
+    }
+    const retrying = reconnectCountRef.current > 0;
+    latestRef.current.onUpdate({
+      status: retrying ? 'reconnecting' : 'connecting',
+      error: retrying
+        ? `正在重新连接（${reconnectCountRef.current}/${reconnectLimit(sessionRef.current.protocol, settingsRef.current.autoReconnectAttempts, connectedOnceRef.current)}）…`
+        : '',
+      ...(isFresh ? { width: 0, height: 0, rfbVersion: '', desktopName: s.name } : {}),
+    });
+    setAuthReq(null);
+    setTlsInfo(null);
+    setHostKeyPrompt(null);
+    setSshInfo(null);
+    setSshTermId(null);
+
+    let termId: string | null = null;
+    let offClosed: (() => void) | null = null;
+
+    (async () => {
+      try {
+        const cols = Math.max(20, sshSizeRef.current.cols || 120);
+        const rows = Math.max(5, sshSizeRef.current.rows || 32);
+        const res = await window.lumina.sshTerm.open({ connectionId: s.connectionId!, cols, rows });
+        if (cancelled) {
+          if (res && res.ok && res.termId) window.lumina.sshTerm.close(res.termId).catch(() => {});
+          return;
+        }
+        if (!res.ok) {
+          if (res.hostKey) {
+            setHostKeyPrompt({
+              hostKey: res.hostKey,
+              message: res.message || '',
+              changed: res.code === 'HOST_KEY_CHANGED',
+            });
+            latestRef.current.onUpdate({ status: 'auth', error: res.message || '请确认 SSH 主机指纹' });
+            return;
+          }
+          throw new Error(res.message || 'SSH 连接失败');
+        }
+        termId = res.termId || null;
+        if (!termId) throw new Error('SSH 会话创建失败');
+        sshTermIdRef.current = termId;
+        setSshTermId(termId);
+        setSshInfo(res.info || null);
+        connectedOnceRef.current = true;
+        reconnectCountRef.current = 0;
+        if (!startedAtRef.current) startedAtRef.current = Date.now();
+        historyRecordedRef.current = false;
+        latestRef.current.onUpdate({
+          status: 'connected',
+          error: '',
+          width: res.info?.cols || cols,
+          height: res.info?.rows || rows,
+          desktopName: sessionRef.current.name,
+          rfbVersion: '',
+          startedAt: startedAtRef.current,
+        });
+        offClosed = window.lumina.sshTerm.onClosed((ev) => {
+          if (ev.termId !== termId || cancelled) return;
+          if (manualRef.current) return;
+          scheduleReconnect(ev.message || 'SSH 会话已断开');
+        });
+        const cur = sessionRef.current;
+        if (cur.connectionId) {
+          window.lumina.connections
+            .touch(cur.connectionId)
+            .then((updated) => {
+              if (updated) latestRef.current.onConnectionUpdated(updated);
+            })
+            .catch(() => {});
+        }
+      } catch (err) {
+        if (!cancelled && attempt === attemptRef.current) scheduleReconnect(errorMessage(err));
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      manualRef.current = true;
+      try {
+        offClosed?.();
+      } catch {}
+      const wasConnected = connectedOnceRef.current && !historyRecordedRef.current;
+      if (termId) window.lumina.sshTerm.close(termId).catch(() => {});
+      if (sshTermIdRef.current === termId) sshTermIdRef.current = null;
+      setSshTermId(null);
+      if (wasConnected) recordHistory('disconnected', '');
+    };
+  }, [session.protocol, connectNonce, latestRef, recordHistory, scheduleReconnect]);
+
+  const handleSshSize = useCallback(
+    (cols: number, rows: number) => {
+      sshSizeRef.current = { cols, rows };
+      const cur = sessionRef.current;
+      if (cur.width !== cols || cur.height !== rows) {
+        latestRef.current.onUpdate({ width: cols, height: rows });
+      }
+    },
+    [latestRef]
+  );
+
+  const confirmHostKey = useCallback(async () => {
+    const prompt = hostKeyPrompt;
+    if (!prompt) return;
+    try {
+      await window.lumina.sshTerm.trustHostKey(prompt.hostKey);
+      setHostKeyPrompt(null);
+      latestRef.current.onUpdate({ status: 'connecting', error: '' });
+      setConnectNonce((v) => v + 1);
+    } catch (err) {
+      onNotify(`保存 SSH 主机指纹失败：${errorMessage(err)}`, 'error');
+    }
+  }, [hostKeyPrompt, latestRef, onNotify]);
+
+  const rejectHostKey = useCallback(() => {
+    setHostKeyPrompt(null);
+    latestRef.current.onUpdate({ status: 'error', error: '未信任 SSH 主机指纹，已取消连接' });
+  }, [latestRef]);
+
   /* ----------------------------- unmount cleanup ----------------------------- */
 
   useEffect(() => {
@@ -1196,6 +1348,7 @@ export function SessionWorkspace({
       const timer = window.setTimeout(() => rdpScaleRef.current?.(), 30);
       return () => window.clearTimeout(timer);
     }
+    if (session.protocol === 'ssh') return;
     const client = rfbRef.current;
     if (!client) return;
     const result = applyScaleTo(client, session.scaleMode, session.zoom);
@@ -1218,7 +1371,7 @@ export function SessionWorkspace({
   }, []);
 
   useEffect(() => {
-    if (session.protocol === 'rdp') return;
+    if (session.protocol !== 'vnc') return;
     if (session.status !== 'connected' || !foregroundRef.current) return;
     const id = window.setInterval(() => {
       if (!foregroundRef.current) return;
@@ -1263,6 +1416,7 @@ export function SessionWorkspace({
     if (!active) return;
     const timer = window.setTimeout(() => {
       window.dispatchEvent(new Event('resize'));
+      if (sessionRef.current.protocol === 'ssh') return;
       if (sessionRef.current.protocol === 'rdp') {
         rdpScaleRef.current?.();
         const rdpEl = rdpDisplayRef.current?.getElement?.() as HTMLElement | undefined;
@@ -1323,6 +1477,23 @@ export function SessionWorkspace({
     if (s.status !== 'connected') return;
     const rfb = rfbRef.current;
     const rdp = rdpClientRef.current;
+    if (s.protocol === 'ssh') {
+      const termId = sshTermIdRef.current;
+      if (!termId) return;
+      try {
+        const text = await window.lumina.clipboard.readText();
+        if (!text) {
+          latestRef.current.onNotify('本机剪贴板为空', 'info');
+          return;
+        }
+        await window.lumina.sshTerm.write(termId, text, false);
+        setClipboardHistory((prev) => [text, ...prev.filter((t) => t !== text)].slice(0, 12));
+        latestRef.current.onNotify('已把本机剪贴板发送到 SSH 终端', 'success', 2800);
+      } catch (err) {
+        latestRef.current.onNotify(`发送剪贴板失败：${errorMessage(err)}`, 'error');
+      }
+      return;
+    }
     if (s.protocol === 'rdp' ? !rdp : !rfb) return;
     try {
       const text = await window.lumina.clipboard.readText();
@@ -1346,6 +1517,7 @@ export function SessionWorkspace({
   }, [latestRef]);
 
   const takeScreenshot = useCallback(async () => {
+    if (sessionRef.current.protocol === 'ssh') return;
     const client = rfbRef.current;
     const rdpDisplay = rdpDisplayRef.current;
     if (sessionRef.current.protocol === 'rdp' ? !rdpDisplay : !client) return;
@@ -1773,7 +1945,7 @@ export function SessionWorkspace({
         <div className="session-header">
           <div className="session-id">
             <div className={`session-avatar ${avatarGrad}`}>
-              {session.isDemo ? <Sparkles size={18} /> : <Monitor size={18} />}
+              {session.isDemo ? <Sparkles size={18} /> : session.protocol === 'ssh' ? <TerminalIcon size={18} /> : <Monitor size={18} />}
             </div>
             <div className="session-id-copy">
               <div className="session-title-row">
@@ -1784,12 +1956,17 @@ export function SessionWorkspace({
                     <Monitor size={10} /> RDP
                   </span>
                 )}
-                {session.protocol !== 'rdp' && session.ssh.enabled && !session.isDemo && (
+                {session.protocol === 'ssh' && !session.isDemo && (
+                  <span className="badge badge-accent">
+                    <TerminalIcon size={10} /> SSH
+                  </span>
+                )}
+                {session.protocol === 'vnc' && session.ssh.enabled && !session.isDemo && (
                   <span className="badge badge-accent">
                     <ShieldCheck size={10} /> SSH
                   </span>
                 )}
-                {session.protocol !== 'rdp' && session.securityMode === 'x509plain' && !session.isDemo && (
+                {session.protocol === 'vnc' && session.securityMode === 'x509plain' && !session.isDemo && (
                   <span className="badge badge-success">
                     <Lock size={10} /> X509Plain
                   </span>
@@ -1802,11 +1979,17 @@ export function SessionWorkspace({
               </div>
               <div className="session-sub">
                 <span className="mono">
-                  {session.isDemo ? '本地演示服务 · demo.lumina' : endpointLabel(session.host, session.port, session.ssh)}
+                  {session.isDemo
+                    ? '本地演示服务 · demo.lumina'
+                    : session.protocol === 'ssh'
+                      ? `${session.username ? `${session.username}@` : ''}${hostPort(session.host, session.port)}`
+                      : endpointLabel(session.host, session.port, session.ssh)}
                 </span>
                 {isConnected && session.width > 0 && (
                   <span>
-                    {session.width} × {session.height}
+                    {session.protocol === 'ssh'
+                      ? `${session.width} 列 × ${session.height} 行`
+                      : `${session.width} × ${session.height}`}
                   </span>
                 )}
                 {isConnected && session.rfbVersion && <span>RFB {session.rfbVersion}</span>}
@@ -1842,7 +2025,7 @@ export function SessionWorkspace({
                     <ShieldCheck size={12} /> TLS {tlsInfo.protocol.replace(/^TLSv?/i, '')}
                   </span>
                 )}
-                {session.protocol !== 'rdp' && (
+                {session.protocol === 'vnc' && (
                   <>
                     <span className="stage-chip mono">↓ {formatRate(stats?.rxRate || 0)}</span>
                     <span className="stage-chip mono">↑ {formatRate(stats?.txRate || 0)}</span>
@@ -1857,6 +2040,8 @@ export function SessionWorkspace({
               </div>
             )}
 
+            {session.protocol !== 'ssh' && (
+            <>
             <div className="zoom-control" title={scaleModeLabel(session.scaleMode, session.zoom)}>
               <button className="zoom-btn" onClick={() => zoomBy(-10)} data-tooltip="缩小 10%">
                 <ZoomOut size={14} />
@@ -1898,7 +2083,7 @@ export function SessionWorkspace({
 
             <div className="header-sep" />
 
-            {session.protocol !== 'rdp' && (
+            {session.protocol === 'vnc' && (
             <div className="quality-wrap" ref={qualityRef}>
               <button
                 className={`header-pill-btn ${qualityOpen ? 'active' : ''}`}
@@ -1976,6 +2161,8 @@ export function SessionWorkspace({
             >
               {recording ? <Square size={13} fill="currentColor" /> : <Video size={16} />}
             </button>
+            </>
+            )}
             <button
               className={`icon-btn ${session.viewOnly ? 'active' : ''}`}
               onClick={() => onUpdate({ viewOnly: !session.viewOnly })}
@@ -2002,9 +2189,23 @@ export function SessionWorkspace({
 
       <div className="session-body">
         <div className="session-stage-wrap">
-            <div className="vnc-stage">
-              <div className="vnc-target" ref={targetRef} />
-            </div>
+            {session.protocol === 'ssh' ? (
+              <div className="ssh-stage">
+                <TerminalPane
+                  session={session}
+                  active={active}
+                  termId={sshTermId}
+                  settings={settings}
+                  onSizeChange={handleSshSize}
+                  onNotify={onNotify}
+                  onReconnect={manualReconnect}
+                />
+              </div>
+            ) : (
+              <div className="vnc-stage">
+                <div className="vnc-target" ref={targetRef} />
+              </div>
+            )}
 
             {showStatusOverlay && (
             <div className={`stage-overlay ${isError ? 'stage-overlay-error' : ''}`}>
@@ -2013,9 +2214,15 @@ export function SessionWorkspace({
                   <div className={`stage-message-icon ${session.status === 'disconnected' ? '' : 'error'}`}>
                     {session.status === 'disconnected' ? <Info size={24} /> : <TriangleAlert size={24} />}
                   </div>
-                  <h3>{session.status === 'disconnected' ? '会话已断开' : '无法连接到远程桌面'}</h3>
+                  <h3>
+                    {session.status === 'disconnected'
+                      ? '会话已断开'
+                      : session.protocol === 'ssh'
+                        ? '无法连接到 SSH 终端'
+                        : '无法连接到远程桌面'}
+                  </h3>
                   <p className="stage-message-desc">{session.error || '连接已断开，你可以重新连接。'}</p>
-                  {session.protocol !== 'rdp' && session.securityMode === 'auto' && !session.isDemo && (
+                  {session.protocol === 'vnc' && session.securityMode === 'auto' && !session.isDemo && (
                     <p className="stage-message-hint">
                       提示：部分 TigerVNC 服务器只提供 X509Plain（TLS + 用户名密码）。可在「编辑连接 → 身份验证与安全」选择
                       X509Plain 并填写 CA 证书路径。
@@ -2036,7 +2243,7 @@ export function SessionWorkspace({
                     <span className="connecting-ring ring-a" />
                     <span className="connecting-ring ring-b" />
                     <span className="connecting-core">
-                      {session.isDemo ? <Sparkles size={24} /> : <Monitor size={24} />}
+                      {session.isDemo ? <Sparkles size={24} /> : session.protocol === 'ssh' ? <TerminalIcon size={24} /> : <Monitor size={24} />}
                     </span>
                     <Loader2 size={78} className="spin connecting-spin" />
                   </div>
@@ -2047,7 +2254,9 @@ export function SessionWorkspace({
                         ? '等待身份验证…'
                         : session.isDemo
                           ? '正在启动演示桌面…'
-                          : '正在连接远程桌面…'}
+                          : session.protocol === 'ssh'
+                            ? '正在连接 SSH 终端…'
+                            : '正在连接远程桌面…'}
                   </h3>
                   <p className="stage-message-desc">
                     {session.error ||
@@ -2115,23 +2324,35 @@ export function SessionWorkspace({
                   <div>
                     <span>地址</span>
                     <strong className="mono">
-                      {session.isDemo ? 'demo.lumina（本地）' : endpointLabel(session.host, session.port, session.ssh)}
+                      {session.isDemo
+                        ? 'demo.lumina（本地）'
+                        : session.protocol === 'ssh'
+                          ? `${session.username ? `${session.username}@` : ''}${hostPort(session.host, session.port)}`
+                          : endpointLabel(session.host, session.port, session.ssh)}
                     </strong>
                   </div>
                   <div>
-                    <span>远程桌面</span>
+                    <span>{session.protocol === 'ssh' ? '会话名称' : '远程桌面'}</span>
                     <strong>{session.desktopName || '—'}</strong>
                   </div>
                   <div>
-                    <span>分辨率</span>
-                    <strong className="mono">{session.width ? `${session.width} × ${session.height}` : '—'}</strong>
+                    <span>{session.protocol === 'ssh' ? '终端尺寸' : '分辨率'}</span>
+                    <strong className="mono">
+                      {session.width
+                        ? session.protocol === 'ssh'
+                          ? `${session.width} 列 × ${session.height} 行`
+                          : `${session.width} × ${session.height}`
+                        : '—'}
+                    </strong>
                   </div>
                   <div>
                     <span>协议</span>
                     <strong className="mono">
                       {session.protocol === 'rdp'
                         ? 'RDP'
-                        : `${session.rfbVersion ? `RFB ${session.rfbVersion}` : '—'}${tlsInfo ? ` · TLS ${tlsInfo.protocol.replace(/^TLSv?/i, '')}` : ''}`}
+                        : session.protocol === 'ssh'
+                          ? 'SSH'
+                          : `${session.rfbVersion ? `RFB ${session.rfbVersion}` : '—'}${tlsInfo ? ` · TLS ${tlsInfo.protocol.replace(/^TLSv?/i, '')}` : ''}`}
                     </strong>
                   </div>
                   <div>
@@ -2139,14 +2360,32 @@ export function SessionWorkspace({
                     <strong>
                       {session.protocol === 'rdp'
                         ? `Windows 远程桌面 · ${session.rdp?.security === 'any' || !session.rdp?.security ? '自动协商' : session.rdp.security.toUpperCase()}`
-                        : session.isDemo
-                          ? '本地演示'
-                          : session.securityMode === 'x509plain'
-                            ? 'X509Plain（TLS）'
-                            : '自动协商'}
+                        : session.protocol === 'ssh'
+                          ? session.terminal?.authMode === 'key'
+                            ? 'SSH 密钥认证'
+                            : 'SSH 密码认证'
+                          : session.isDemo
+                            ? '本地演示'
+                            : session.securityMode === 'x509plain'
+                              ? 'X509Plain（TLS）'
+                              : '自动协商'}
                     </strong>
                   </div>
-                  {session.protocol !== 'rdp' && session.ssh.enabled && !session.isDemo && (
+                  {session.protocol === 'ssh' && (sshInfo?.cipher || sshInfo?.kex) && (
+                    <div>
+                      <span>协商算法</span>
+                      <strong className="mono sp-small">
+                        {[sshInfo?.cipher, sshInfo?.mac, sshInfo?.kex].filter(Boolean).join(' · ')}
+                      </strong>
+                    </div>
+                  )}
+                  {session.protocol === 'ssh' && sshInfo?.jumpHost && (
+                    <div>
+                      <span>跳板机</span>
+                      <strong className="mono sp-small">{sshInfo.jumpHost}</strong>
+                    </div>
+                  )}
+                  {session.protocol === 'vnc' && session.ssh.enabled && !session.isDemo && (
                     <div>
                       <span>SSH 隧道</span>
                       <strong className="mono">
@@ -2160,10 +2399,12 @@ export function SessionWorkspace({
                       <strong className="mono sp-small">{tlsInfo.cipher}</strong>
                     </div>
                   )}
-                  <div>
-                    <span>画面缩放</span>
-                    <strong>{scaleModeLabel(session.scaleMode, session.zoom)}</strong>
-                  </div>
+                  {session.protocol !== 'ssh' && (
+                    <div>
+                      <span>画面缩放</span>
+                      <strong>{scaleModeLabel(session.scaleMode, session.zoom)}</strong>
+                    </div>
+                  )}
                   {isConnected && (
                     <div>
                       <span>已连接时长</span>
@@ -2199,6 +2440,7 @@ export function SessionWorkspace({
                       <div className="sp-resource-hint">RDP 会话暂不提供实时流量与 Linux 主机资源监控。</div>
                     ) : (
                     <>
+                    {session.protocol === 'vnc' && (
                     <div className="sp-subsection">
                       <PanelSubHead icon={<Wifi size={12} />} title="实时流量" />
                       <div className="sp-sub-body">
@@ -2235,6 +2477,7 @@ export function SessionWorkspace({
                         </div>
                       </div>
                     </div>
+                    )}
 
                     {!session.isDemo &&
                       (!session.connectionId ? (
@@ -2334,6 +2577,33 @@ export function SessionWorkspace({
                 />
                 {!collapsedSections.keys && (
                 <>
+                {session.protocol === 'ssh' ? (
+                  <div className="special-grid ssh-special-grid">
+                    {[
+                      { label: 'Ctrl + C', seq: '\x03' },
+                      { label: 'Ctrl + D', seq: '\x04' },
+                      { label: 'Ctrl + L', seq: '\x0c' },
+                      { label: 'Ctrl + Z', seq: '\x1a' },
+                      { label: 'Esc', seq: '\x1b' },
+                      { label: 'Tab', seq: '\t' },
+                    ].map((item) => (
+                      <button
+                        key={item.label}
+                        className="special-key"
+                        onClick={() => {
+                          const id = sshTermIdRef.current;
+                          if (!id || sessionRef.current.status !== 'connected' || sessionRef.current.viewOnly) return;
+                          window.lumina.sshTerm.write(id, item.seq, false).catch(() => {});
+                        }}
+                        disabled={!isConnected || session.viewOnly}
+                        title={`向 SSH 终端发送 ${item.label}`}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                <>
                 <button className="special-key primary" onClick={sendCtrlAltDel} disabled={!isConnected || session.viewOnly}>
                   <span>Ctrl + Alt + Del</span>
                   <em>系统安全选项</em>
@@ -2351,6 +2621,8 @@ export function SessionWorkspace({
                     </button>
                   ))}
                 </div>
+                </>
+                )}
                 </>
                 )}
               </section>
@@ -2405,6 +2677,14 @@ export function SessionWorkspace({
                                 } catch {}
                                 return;
                               }
+                              if (cur.protocol === 'ssh') {
+                                const id = sshTermIdRef.current;
+                                if (id) {
+                                  window.lumina.sshTerm.write(id, text, false).catch(() => {});
+                                  onNotify('已发送到 SSH 终端', 'success', 2200);
+                                }
+                                return;
+                              }
                               const client = rfbRef.current;
                               if (client) {
                                 client.clipboardPasteFrom(text);
@@ -2440,9 +2720,19 @@ export function SessionWorkspace({
                 />
                 {!collapsedSections.tips && (
                 <ul>
-                  <li>点击画面即可让键盘输入发送到远程主机。</li>
-                  <li>在“原始比例”或自定义缩放下，可滚动画面查看超出区域。</li>
-                  <li>录制会保存为 WebM 文件，包含完整分辨率画面。</li>
+                  {session.protocol === 'ssh' ? (
+                    <>
+                      <li>点击终端即可输入；工具栏支持搜索、复制粘贴、字号缩放、录制与导出。</li>
+                      <li>开启“同步输入”后，键盘输入会发送到所有已连接的 SSH 终端标签。</li>
+                      <li>终端录制保存为 asciinema <code>.cast</code> 文件。</li>
+                    </>
+                  ) : (
+                    <>
+                      <li>点击画面即可让键盘输入发送到远程主机。</li>
+                      <li>在“原始比例”或自定义缩放下，可滚动画面查看超出区域。</li>
+                      <li>录制会保存为 WebM 文件，包含完整分辨率画面。</li>
+                    </>
+                  )}
                 </ul>
                 )}
               </section>
@@ -2450,6 +2740,61 @@ export function SessionWorkspace({
           </aside>
         )}
       </div>
+
+      {hostKeyPrompt && (
+        <Modal onClose={rejectHostKey} width={560} className="hostkey-modal" labelledBy="hostkey-modal-title">
+          <div className="modal-head">
+            <div className={`modal-head-icon ${hostKeyPrompt.changed ? 'hostkey-warn-icon' : 'grad-aurora'}`}>
+              <ShieldCheck size={20} />
+            </div>
+            <div className="modal-head-copy">
+              <h2 id="hostkey-modal-title">{hostKeyPrompt.changed ? 'SSH 主机密钥已变更' : '确认 SSH 主机指纹'}</h2>
+              <p>
+                {hostKeyPrompt.changed
+                  ? '服务器返回的主机密钥与本地记录不一致，请确认这是预期的服务器变更。'
+                  : '这是首次连接该主机，请核对下方指纹后再信任。'}
+              </p>
+            </div>
+          </div>
+          <div className="modal-body">
+            <div className="hostkey-card">
+              <div>
+                <span>主机</span>
+                <strong className="mono">
+                  {hostKeyPrompt.hostKey.role === 'jump' ? '跳板机 ' : ''}
+                  {hostKeyPrompt.hostKey.host}:{hostKeyPrompt.hostKey.port}
+                </strong>
+              </div>
+              <div>
+                <span>算法</span>
+                <strong className="mono">{hostKeyPrompt.hostKey.algorithm || '未知'}</strong>
+              </div>
+              <div>
+                <span>指纹</span>
+                <strong className="mono hostkey-fp">{hostKeyPrompt.hostKey.fingerprint}</strong>
+              </div>
+            </div>
+            {hostKeyPrompt.changed && (
+              <div className="form-error">
+                <TriangleAlert size={15} />
+                {hostKeyPrompt.message || '主机指纹已变化，可能存在中间人攻击风险。'}
+              </div>
+            )}
+            <p className="field-hint">
+              确认后将把该指纹保存到本地 known_hosts，后续连接会自动校验。请通过可信渠道核对指纹。
+            </p>
+          </div>
+          <div className="modal-foot">
+            <div className="modal-foot-spacer" />
+            <button type="button" className="btn btn-ghost" onClick={rejectHostKey}>
+              取消连接
+            </button>
+            <button type="button" className="btn btn-primary" onClick={confirmHostKey}>
+              <ShieldCheck size={15} /> 信任并连接
+            </button>
+          </div>
+        </Modal>
+      )}
 
     </div>
   );

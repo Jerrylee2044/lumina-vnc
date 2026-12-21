@@ -46,6 +46,44 @@ const DEFAULT_RDP = {
   ignoreCert: true,
 };
 
+const DEFAULT_JUMP = {
+  enabled: false,
+  host: '',
+  port: 22,
+  user: '',
+  authMode: 'password',
+  keyPath: '',
+};
+
+const DEFAULT_TERMINAL = {
+  authMode: 'password',
+  keyPath: '',
+  fontSize: 14,
+  scrollback: 5000,
+  term: 'xterm-256color',
+  jump: DEFAULT_JUMP,
+};
+
+function cleanTerminal(input) {
+  const termIn = input && typeof input === 'object' ? input : {};
+  const jumpIn = termIn.jump && typeof termIn.jump === 'object' ? termIn.jump : {};
+  return {
+    authMode: termIn.authMode === 'key' ? 'key' : 'password',
+    keyPath: cleanText(termIn.keyPath, 1024),
+    fontSize: clampInt(termIn.fontSize, 8, 32, 14),
+    scrollback: clampInt(termIn.scrollback, 100, 50000, 5000),
+    term: cleanText(termIn.term, 40) || 'xterm-256color',
+    jump: {
+      enabled: Boolean(jumpIn.enabled),
+      host: cleanText(jumpIn.host, 255),
+      port: clampInt(jumpIn.port, 1, 65535, 22),
+      user: cleanText(jumpIn.user, 120),
+      authMode: jumpIn.authMode === 'key' ? 'key' : 'password',
+      keyPath: cleanText(jumpIn.keyPath, 1024),
+    },
+  };
+}
+
 function readJson(file, fallback) {
   try {
     if (!fs.existsSync(file)) return fallback;
@@ -75,7 +113,9 @@ function cleanText(value, max = 200) {
 function cleanConnection(input, existing) {
   const now = Date.now();
   const host = cleanText(input.host, 255);
-  const port = clampInt(input.port, 1, 65535, 5900);
+  const protocol = input.protocol === 'rdp' ? 'rdp' : input.protocol === 'ssh' ? 'ssh' : 'vnc';
+  const defaultPort = protocol === 'rdp' ? 3389 : protocol === 'ssh' ? 22 : 5900;
+  const port = clampInt(input.port, 1, 65535, defaultPort);
   const name = cleanText(input.name, 120) || host;
   const tags = Array.isArray(input.tags)
     ? [...new Set(input.tags.map((t) => cleanText(t, 32)).filter(Boolean))].slice(0, 12)
@@ -104,13 +144,13 @@ function cleanConnection(input, existing) {
     ? input.scaleMode
     : 'fit';
   const securityMode = input.securityMode === 'x509plain' ? 'x509plain' : 'auto';
-  const protocol = input.protocol === 'rdp' ? 'rdp' : 'vnc';
   const rdpIn = input.rdp && typeof input.rdp === 'object' ? input.rdp : DEFAULT_RDP;
   const rdp = {
     domain: cleanText(rdpIn.domain, 120),
     security: ['any', 'nla', 'nla-ext', 'tls', 'rdp'].includes(rdpIn.security) ? rdpIn.security : 'any',
     ignoreCert: rdpIn.ignoreCert === undefined ? true : Boolean(rdpIn.ignoreCert),
   };
+  const terminal = cleanTerminal(input.terminal);
 
   return {
     id: existing ? existing.id : (typeof input.id === 'string' && input.id.trim() ? input.id.trim() : randomUUID()),
@@ -133,6 +173,7 @@ function cleanConnection(input, existing) {
     ssh,
     monitor,
     rdp,
+    terminal,
     securityMode,
     caCertPath: cleanText(input.caCertPath, 1024),
     createdAt: existing ? existing.createdAt : now,
@@ -149,6 +190,7 @@ class Store {
       connections: path.join(dir, 'connections.json'),
       settings: path.join(dir, 'settings.json'),
       history: path.join(dir, 'history.json'),
+      knownHosts: path.join(dir, 'known_hosts.json'),
     };
     this.settings = { ...DEFAULT_SETTINGS, ...readJson(this.files.settings, {}) };
     const loadedConnections = readJson(this.files.connections, []);
@@ -157,6 +199,10 @@ class Store {
       : [];
     const loadedHistory = readJson(this.files.history, []);
     this.history = Array.isArray(loadedHistory) ? loadedHistory.slice(0, 250) : [];
+    const loadedKnownHosts = readJson(this.files.knownHosts, {});
+    this.knownHosts = loadedKnownHosts && typeof loadedKnownHosts === 'object' && !Array.isArray(loadedKnownHosts)
+      ? loadedKnownHosts
+      : {};
   }
 
   secretBackend() {
@@ -226,12 +272,34 @@ class Store {
       security: ['any', 'nla', 'nla-ext', 'tls', 'rdp'].includes(rdpIn.security) ? rdpIn.security : 'any',
       ignoreCert: rdpIn.ignoreCert === undefined ? true : Boolean(rdpIn.ignoreCert),
     };
+    const termIn = conn.terminal && typeof conn.terminal === 'object' ? conn.terminal : {};
+    const jumpIn = termIn.jump && typeof termIn.jump === 'object' ? termIn.jump : {};
+    const terminal = {
+      authMode: termIn.authMode === 'key' ? 'key' : 'password',
+      keyPath: termIn.keyPath || '',
+      hasKeyPassphrase: Boolean(termIn.keyPassphraseEnc),
+      fontSize: termIn.fontSize || 14,
+      scrollback: termIn.scrollback || 5000,
+      term: termIn.term || 'xterm-256color',
+      jump: {
+        enabled: Boolean(jumpIn.enabled),
+        host: jumpIn.host || '',
+        port: jumpIn.port || 22,
+        user: jumpIn.user || '',
+        authMode: jumpIn.authMode === 'key' ? 'key' : 'password',
+        keyPath: jumpIn.keyPath || '',
+        hasPassword: Boolean(termIn.jumpPasswordEnc),
+        hasKeyPassphrase: Boolean(termIn.jumpKeyPassphraseEnc),
+      },
+    };
+    const protocol = conn.protocol === 'rdp' ? 'rdp' : conn.protocol === 'ssh' ? 'ssh' : 'vnc';
     return {
       ...rest,
-      protocol: conn.protocol === 'rdp' ? 'rdp' : 'vnc',
+      protocol,
       rdp,
       ssh,
       monitor,
+      terminal,
       hasPassword: Boolean(passwordEnc),
     };
   }
@@ -248,6 +316,13 @@ class Store {
     const existing = input.id ? this.connections.find((c) => c.id === input.id) : null;
     const clean = cleanConnection(input, existing);
     if (!clean.host) throw new Error('主机地址不能为空');
+    if (clean.protocol === 'ssh') {
+      if (!clean.username) throw new Error('SSH 连接需要填写用户名');
+      if (clean.terminal.jump.enabled) {
+        if (!clean.terminal.jump.host) throw new Error('启用跳板机时必须填写跳板机主机');
+        if (!clean.terminal.jump.user) throw new Error('启用跳板机时必须填写跳板机用户名');
+      }
+    }
     if (clean.ssh.enabled && !clean.ssh.host) throw new Error('启用 SSH 隧道时必须填写网关主机');
     if (clean.ssh.enabled && !clean.ssh.user) throw new Error('启用 SSH 隧道时必须填写 SSH 用户名');
 
@@ -257,6 +332,46 @@ class Store {
       delete clean.passwordEnc;
     } else if (existing && existing.passwordEnc && !input.clearPassword) {
       clean.passwordEnc = existing.passwordEnc;
+    }
+
+    const termIn = input.terminal && typeof input.terminal === 'object' ? input.terminal : {};
+    const jumpIn = termIn.jump && typeof termIn.jump === 'object' ? termIn.jump : {};
+    if (termIn.authMode === 'key' && typeof termIn.keyPassphrase === 'string' && termIn.keyPassphrase.length > 0) {
+      clean.terminal.keyPassphraseEnc = this.encryptSecret(termIn.keyPassphrase);
+    } else if (termIn.clearKeyPassphrase) {
+      delete clean.terminal.keyPassphraseEnc;
+    } else if (existing && existing.terminal && existing.terminal.keyPassphraseEnc) {
+      clean.terminal.keyPassphraseEnc = existing.terminal.keyPassphraseEnc;
+    }
+    if (jumpIn.authMode === 'password' && typeof jumpIn.password === 'string' && jumpIn.password.length > 0) {
+      clean.terminal.jumpPasswordEnc = this.encryptSecret(jumpIn.password);
+    } else if (jumpIn.clearPassword) {
+      delete clean.terminal.jumpPasswordEnc;
+    } else if (existing && existing.terminal && existing.terminal.jumpPasswordEnc) {
+      clean.terminal.jumpPasswordEnc = existing.terminal.jumpPasswordEnc;
+    }
+    if (jumpIn.authMode === 'key' && typeof jumpIn.keyPassphrase === 'string' && jumpIn.keyPassphrase.length > 0) {
+      clean.terminal.jumpKeyPassphraseEnc = this.encryptSecret(jumpIn.keyPassphrase);
+    } else if (jumpIn.clearKeyPassphrase) {
+      delete clean.terminal.jumpKeyPassphraseEnc;
+    } else if (existing && existing.terminal && existing.terminal.jumpKeyPassphraseEnc) {
+      clean.terminal.jumpKeyPassphraseEnc = existing.terminal.jumpKeyPassphraseEnc;
+    }
+    if (clean.protocol === 'ssh') {
+      if (clean.terminal.authMode === 'password') {
+        const hasNew = typeof input.password === 'string' && input.password.length > 0;
+        const hasExisting = Boolean(existing && existing.passwordEnc);
+        if (!hasNew && (!hasExisting || input.clearPassword)) {
+          throw new Error('SSH 密码认证必须填写登录密码');
+        }
+      }
+      if (clean.terminal.jump.enabled && clean.terminal.jump.authMode === 'password') {
+        const hasNew = typeof jumpIn.password === 'string' && jumpIn.password.length > 0;
+        const hasExisting = Boolean(existing && existing.terminal && existing.terminal.jumpPasswordEnc);
+        if (!hasNew && (!hasExisting || jumpIn.clearPassword)) {
+          throw new Error('密码认证的跳板机必须填写跳板机密码');
+        }
+      }
     }
 
     const sshIn = input.ssh && typeof input.ssh === 'object' ? input.ssh : {};
@@ -327,6 +442,34 @@ class Store {
   getSshAccessConfig(id) {
     const conn = this.connections.find((c) => c.id === id);
     if (!conn) return null;
+    if (conn.protocol === 'ssh') {
+      const term = conn.terminal && typeof conn.terminal === 'object' ? conn.terminal : {};
+      const jump = term.jump && typeof term.jump === 'object' ? term.jump : {};
+      const authMode = term.authMode === 'key' ? 'key' : 'password';
+      return {
+        connectionId: id,
+        source: 'terminal',
+        host: cleanText(conn.host, 255),
+        port: clampInt(conn.port, 1, 65535, 22),
+        user: cleanText(conn.username, 120),
+        authMode,
+        keyPath: term.keyPath || '',
+        passphrase: authMode === 'key' && term.keyPassphraseEnc ? this.decryptSecret(term.keyPassphraseEnc) : '',
+        password: authMode === 'password' && conn.passwordEnc ? this.decryptSecret(conn.passwordEnc) : '',
+        jump: jump.enabled && jump.host && jump.user
+          ? {
+              enabled: true,
+              host: cleanText(jump.host, 255),
+              port: clampInt(jump.port, 1, 65535, 22),
+              user: cleanText(jump.user, 120),
+              authMode: jump.authMode === 'key' ? 'key' : 'password',
+              keyPath: jump.keyPath || '',
+              passphrase: jump.authMode === 'key' && term.jumpKeyPassphraseEnc ? this.decryptSecret(term.jumpKeyPassphraseEnc) : '',
+              password: jump.authMode === 'password' && term.jumpPasswordEnc ? this.decryptSecret(term.jumpPasswordEnc) : '',
+            }
+          : null,
+      };
+    }
     const ssh = conn.ssh && typeof conn.ssh === 'object' ? conn.ssh : {};
     const mon = conn.monitor && typeof conn.monitor === 'object' ? conn.monitor : {};
     const monHost = cleanText(mon.host, 255);
@@ -360,6 +503,69 @@ class Store {
       };
     }
     return null;
+  }
+
+  getTerminalConfig(id) {
+    const conn = this.connections.find((c) => c.id === id);
+    if (!conn) return null;
+    if (conn.protocol !== 'ssh') return null;
+    const term = conn.terminal && typeof conn.terminal === 'object' ? conn.terminal : {};
+    const jump = term.jump && typeof term.jump === 'object' ? term.jump : {};
+    const authMode = term.authMode === 'key' ? 'key' : 'password';
+    const jumpMode = jump.authMode === 'key' ? 'key' : 'password';
+    return {
+      connectionId: id,
+      host: cleanText(conn.host, 255),
+      port: clampInt(conn.port, 1, 65535, 22),
+      username: cleanText(conn.username, 120),
+      password: authMode === 'password' && conn.passwordEnc ? this.decryptSecret(conn.passwordEnc) : '',
+      authMode,
+      keyPath: term.keyPath || '',
+      keyPassphrase: authMode === 'key' && term.keyPassphraseEnc ? this.decryptSecret(term.keyPassphraseEnc) : '',
+      term: term.term || 'xterm-256color',
+      fontSize: term.fontSize || 14,
+      scrollback: term.scrollback || 5000,
+      jump: jump.enabled && jump.host && jump.user
+        ? {
+            host: cleanText(jump.host, 255),
+            port: clampInt(jump.port, 1, 65535, 22),
+            user: cleanText(jump.user, 120),
+            authMode: jumpMode,
+            keyPath: jump.keyPath || '',
+            password: jumpMode === 'password' && term.jumpPasswordEnc ? this.decryptSecret(term.jumpPasswordEnc) : '',
+            passphrase: jumpMode === 'key' && term.jumpKeyPassphraseEnc ? this.decryptSecret(term.jumpKeyPassphraseEnc) : '',
+          }
+        : null,
+    };
+  }
+
+  getKnownHost(host, port) {
+    const key = `${String(host || '').trim()}:${Number(port) || 22}`;
+    return this.knownHosts[key] || null;
+  }
+
+  setKnownHost(host, port, info) {
+    const key = `${String(host || '').trim()}:${Number(port) || 22}`;
+    const record = {
+      host: String(host || '').trim(),
+      port: Number(port) || 22,
+      fingerprint: String(info.fingerprint || ''),
+      algorithm: String(info.algorithm || ''),
+      updatedAt: Date.now(),
+    };
+    this.knownHosts[key] = record;
+    writeJson(this.files.knownHosts, this.knownHosts);
+    return record;
+  }
+
+  clearKnownHost(host, port) {
+    const key = `${String(host || '').trim()}:${Number(port) || 22}`;
+    if (this.knownHosts[key]) {
+      delete this.knownHosts[key];
+      writeJson(this.files.knownHosts, this.knownHosts);
+      return true;
+    }
+    return false;
   }
 
   getMonitorConfig(id) {

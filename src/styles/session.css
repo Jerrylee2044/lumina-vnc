@@ -1550,3 +1550,268 @@
   flex-shrink: 0;
   overflow: hidden;
 }
+
+/* ----------------------------- SSH Terminal ----------------------------- */
+
+.ssh-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #080b14;
+}
+
+.ssh-terminal-wrap {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: #080b14;
+}
+
+.ssh-terminal-toolbar {
+  flex-shrink: 0;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 12px;
+  background: linear-gradient(180deg, rgba(17, 22, 38, 0.98), rgba(11, 15, 27, 0.98));
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.ssh-terminal-toolbar-left,
+.ssh-terminal-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ssh-terminal-toolbar-right {
+  flex-wrap: nowrap;
+}
+
+.ssh-term-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 7px;
+  background: rgba(139, 123, 255, 0.14);
+  color: var(--text-1);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ssh-term-chip.online {
+  background: rgba(74, 222, 128, 0.14);
+  color: #86efac;
+}
+
+.ssh-term-chip.subtle {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+.ssh-term-chip.warn {
+  background: rgba(250, 204, 21, 0.14);
+  color: #fde047;
+}
+
+.ssh-term-chip.danger {
+  background: rgba(255, 107, 129, 0.16);
+  color: #ff8a9b;
+}
+
+.ssh-term-meta {
+  font-size: 11px;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.term-tool-btn {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.term-tool-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-1);
+}
+
+.term-tool-btn.active {
+  background: rgba(139, 123, 255, 0.18);
+  border-color: rgba(139, 123, 255, 0.4);
+  color: #c4b5fd;
+}
+
+.term-tool-btn.warn {
+  background: rgba(250, 204, 21, 0.16);
+  border-color: rgba(250, 204, 21, 0.4);
+  color: #fde047;
+}
+
+.term-tool-btn.recording {
+  color: #ff6b81;
+}
+
+.term-tool-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.term-font-size {
+  min-width: 22px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--text-2);
+}
+
+.ssh-terminal-search {
+  flex-shrink: 0;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  background: rgba(13, 17, 30, 0.98);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  color: var(--text-2);
+}
+
+.ssh-terminal-search input {
+  flex: 1;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-1);
+  font-size: 12px;
+  outline: none;
+}
+
+.ssh-terminal-search input:focus {
+  border-color: rgba(139, 123, 255, 0.6);
+  box-shadow: 0 0 0 2px rgba(139, 123, 255, 0.18);
+}
+
+.ssh-terminal-host {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  padding: 10px 12px 8px;
+  overflow: hidden;
+}
+
+.ssh-terminal-host .xterm {
+  height: 100%;
+}
+
+.ssh-terminal-host .xterm-viewport {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+}
+
+.ssh-terminal-host .xterm-viewport::-webkit-scrollbar {
+  width: 10px;
+}
+
+.ssh-terminal-host .xterm-viewport::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 99px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+.ssh-terminal-wrap.read-only .ssh-terminal-host {
+  opacity: 0.92;
+}
+
+.ssh-special-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.hostkey-modal .modal-head-icon.hostkey-warn-icon {
+  background: linear-gradient(135deg, #f59e0b, #ef4444);
+}
+
+.hostkey-card {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-subtle);
+  margin-bottom: 12px;
+}
+
+.hostkey-card > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.hostkey-card span {
+  color: var(--text-3);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.hostkey-card strong {
+  color: var(--text-1);
+  font-size: 12.5px;
+  text-align: right;
+  word-break: break-all;
+}
+
+.hostkey-card .hostkey-fp {
+  color: #c4b5fd;
+}
+
+[data-theme='light'] .ssh-stage,
+[data-theme='light'] .ssh-terminal-wrap {
+  background: #fbfcff;
+}
+
+[data-theme='light'] .ssh-terminal-toolbar {
+  background: linear-gradient(180deg, #f6f8ff, #eef2fb);
+  border-bottom-color: rgba(15, 23, 42, 0.1);
+}
+
+[data-theme='light'] .ssh-terminal-search {
+  background: #f4f7ff;
+  border-bottom-color: rgba(15, 23, 42, 0.08);
+}
+
+[data-theme='light'] .ssh-terminal-search input {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.16);
+  color: #1b2235;
+}
+
+[data-theme='light'] .ssh-term-chip {
+  color: #1b2235;
+}

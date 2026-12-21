@@ -16,6 +16,7 @@ and at the upstream links below.
 | ws | MIT | Arnout Kazemier / websocket contributors — https://github.com/websockets/ws |
 | ssh2 | MIT | Brian White — https://github.com/mscdex/ssh2 |
 | pngjs | MIT | pngjs contributors — https://github.com/pngjs/pngjs |
+| xterm.js (`@xterm/xterm` 及官方 addons) | MIT | The xterm.js authors — https://github.com/xtermjs/xterm.js |
 | lucide-react | ISC | Lucide contributors — https://github.com/lucide-icons/lucide |
 | Inter (via `@fontsource-variable/inter`) | OFL-1.1 | The Inter Project Authors — https://github.com/rsms/inter |
 | JetBrains Mono (via `@fontsource-variable/jetbrains-mono`) | OFL-1.1 | JetBrains s.r.o. — https://github.com/JetBrains/JetBrainsMono |

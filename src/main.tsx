@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import '@fontsource-variable/inter';
 import '@fontsource-variable/jetbrains-mono';
+import '@xterm/xterm/css/xterm.css';
 import './styles/index.css';
 import App from './App';
 import { ToastProvider } from './components/Toast';

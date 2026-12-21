@@ -59,6 +59,16 @@ const api = {
     close: (rdpId) => ipcRenderer.invoke('rdp:close', rdpId),
     onClosed: (cb) => subscribe('rdp:closed', cb),
   },
+  sshTerm: {
+    open: (options) => ipcRenderer.invoke('sshterm:open', options),
+    write: (termId, data, broadcast) => ipcRenderer.invoke('sshterm:write', termId, data, broadcast),
+    resize: (termId, cols, rows) => ipcRenderer.invoke('sshterm:resize', termId, cols, rows),
+    close: (termId) => ipcRenderer.invoke('sshterm:close', termId),
+    trustHostKey: (hostKey) => ipcRenderer.invoke('sshterm:trust-host-key', hostKey),
+    clearHostKey: (host, port) => ipcRenderer.invoke('sshterm:clear-host-key', host, port),
+    onData: (cb) => subscribe('sshterm:data', cb),
+    onClosed: (cb) => subscribe('sshterm:closed', cb),
+  },
   sftp: {
     open: (connectionId) => ipcRenderer.invoke('sftp:open', connectionId),
     list: (sftpId, path) => ipcRenderer.invoke('sftp:list', sftpId, path),
@@ -82,6 +92,7 @@ const api = {
     appendRecording: (token, bytes) => ipcRenderer.invoke('recording:append', token, bytes),
     finishRecording: (token, suggestedName) => ipcRenderer.invoke('recording:finish', { token, suggestedName }),
     cancelRecording: (token) => ipcRenderer.invoke('recording:cancel', token),
+    saveText: (text, suggestedName, extension) => ipcRenderer.invoke('files:save-text', { text, suggestedName, extension }),
   },
   provision: {
     run: (options) => ipcRenderer.invoke('provision:run', options),

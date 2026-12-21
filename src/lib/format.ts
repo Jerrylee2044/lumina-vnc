@@ -1,3 +1,4 @@
+import { DEFAULT_JUMP, DEFAULT_TERMINAL } from '../types';
 import type { Connection, Settings, Session, ViewMode } from '../types';
 
 export function formatBytes(bytes: number): string {
@@ -79,10 +80,13 @@ export function endpointLabel(
   return hostPort(host, port);
 }
 
-export function parseQuickTarget(rawInput: string): { host: string; port: number; user: string } {
+export function parseQuickTarget(rawInput: string): { host: string; port: number; user: string; protocol: 'vnc' | 'rdp' | 'ssh' } {
   let raw = rawInput.trim();
   if (!raw) throw new Error('请输入要连接的主机地址');
-  raw = raw.replace(/^vnc:\/\//i, '').replace(/^rfb:\/\//i, '').replace(/\/+$/, '');
+  let protocol: 'vnc' | 'rdp' | 'ssh' = 'vnc';
+  if (/^ssh:\/\//i.test(raw)) protocol = 'ssh';
+  else if (/^rdp:\/\//i.test(raw)) protocol = 'rdp';
+  raw = raw.replace(/^vnc:\/\//i, '').replace(/^rfb:\/\//i, '').replace(/^rdp:\/\//i, '').replace(/^ssh:\/\//i, '').replace(/\/+$/, '');
   if (!raw) throw new Error('请输入要连接的主机地址');
 
   let user = '';
@@ -94,14 +98,14 @@ export function parseQuickTarget(rawInput: string): { host: string; port: number
   if (!raw) throw new Error('主机地址不能为空');
 
   let host = raw;
-  let port = 5900;
+  let port = protocol === 'ssh' ? 22 : protocol === 'rdp' ? 3389 : 5900;
 
   const bracketMatch = /^\[([^\]]+)\](?::(:?)(\d+))?$/.exec(raw);
   if (bracketMatch) {
     host = bracketMatch[1];
     if (bracketMatch[3]) {
       const num = Number(bracketMatch[3]);
-      port = bracketMatch[2] === ':' ? num : num >= 100 ? num : 5900 + num;
+      port = bracketMatch[2] === ':' || protocol !== 'vnc' ? num : num >= 100 ? num : 5900 + num;
     }
   } else if (raw.includes('::')) {
     const idx = raw.lastIndexOf('::');
@@ -120,14 +124,14 @@ export function parseQuickTarget(rawInput: string): { host: string; port: number
     if (right !== '') {
       if (!/^\d+$/.test(right)) throw new Error('端口号必须是数字');
       const num = Number(right);
-      port = num >= 100 ? num : 5900 + num;
+      port = protocol !== 'vnc' ? num : num >= 100 ? num : 5900 + num;
     }
   }
 
   host = host.trim().replace(/^\[|\]$/g, '');
   if (!host) throw new Error('主机地址不能为空');
   if (!Number.isFinite(port) || port < 1 || port > 65535) throw new Error('端口号必须在 1–65535 之间');
-  return { host, port, user };
+  return { host, port, user, protocol };
 }
 
 export function isIPv6(host: string): boolean {
@@ -171,6 +175,19 @@ export function scaleModeLabel(mode: ViewMode, zoom?: number): string {
   }
 }
 
+function protocolOf(value: string | undefined): 'vnc' | 'rdp' | 'ssh' {
+  return value === 'rdp' ? 'rdp' : value === 'ssh' ? 'ssh' : 'vnc';
+}
+
+function terminalOf(input?: Partial<Session['terminal']> | null): Session['terminal'] {
+  const jump = input?.jump || DEFAULT_JUMP;
+  return {
+    ...DEFAULT_TERMINAL,
+    ...(input || {}),
+    jump: { ...DEFAULT_JUMP, ...jump },
+  };
+}
+
 export function makeSessionFromConnection(
   conn: Connection,
   settings: Settings,
@@ -185,13 +202,14 @@ export function makeSessionFromConnection(
     host: conn.host,
     port: conn.port,
     username: conn.username || '',
-    protocol: conn.protocol === 'rdp' ? 'rdp' : 'vnc',
+    protocol: protocolOf(conn.protocol),
     ssh: { ...conn.ssh },
     rdp: {
       domain: conn.rdp?.domain || '',
       security: conn.rdp?.security || 'any',
       ignoreCert: conn.rdp?.ignoreCert !== false,
     },
+    terminal: terminalOf(conn.terminal),
     securityMode: conn.securityMode === 'x509plain' ? 'x509plain' : 'auto',
     caCertPath: conn.caCertPath || '',
     isDemo: false,
@@ -213,7 +231,7 @@ export function makeSessionFromConnection(
   };
 }
 
-export function makeQuickSession(host: string, port: number, user: string, settings: Settings): Session {
+export function makeQuickSession(host: string, port: number, user: string, settings: Settings, protocol: 'vnc' | 'ssh' = 'vnc'): Session {
   const name = host === '127.0.0.1' || host === 'localhost' ? `本地桌面 (${port})` : host;
   return {
     id: uid(),
@@ -222,9 +240,10 @@ export function makeQuickSession(host: string, port: number, user: string, setti
     host,
     port,
     username: user,
-    protocol: 'vnc',
+    protocol,
     ssh: { enabled: false, host: '', port: 22, user: '', keyPath: '' },
     rdp: { domain: '', security: 'any', ignoreCert: true },
+    terminal: terminalOf(null),
     securityMode: 'auto',
     caCertPath: '',
     isDemo: false,
@@ -256,6 +275,7 @@ export function makeDemoSession(settings: Settings): Session {
     protocol: 'vnc',
     ssh: { enabled: false, host: '', port: 22, user: '', keyPath: '' },
     rdp: { domain: '', security: 'any', ignoreCert: true },
+    terminal: terminalOf(null),
     securityMode: 'auto',
     caCertPath: '',
     isDemo: true,

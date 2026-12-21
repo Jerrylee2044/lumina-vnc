@@ -233,7 +233,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   for (let i = 0; i < 30 && !fs.existsSync('/tmp/lumina-export.json'); i++) await sleep(100);
   let exportData = null;
   if (fs.existsSync('/tmp/lumina-export.json')) exportData = JSON.parse(fs.readFileSync('/tmp/lumina-export.json', 'utf8'));
-  check('export JSON contains connection without any password material', Boolean(exportData) && exportData.connections.length === 1 && !JSON.stringify(exportData).includes('password') && !JSON.stringify(exportData).includes('Enc'), exportData ? `${exportData.connections.length} connections` : 'missing');
+  const exportText = exportData ? JSON.stringify(exportData) : '';
+  const hasSecretMaterial = /passwordEnc|passphraseEnc|right-password|wrong-password|"b64:|"safe:/i.test(exportText);
+  check('export JSON contains connection without any password material', Boolean(exportData) && exportData.connections.length === 1 && !hasSecretMaterial, exportData ? `${exportData.connections.length} connections` : 'missing');
 
   await app.evaluate(({ dialog }) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: ['/tmp/lumina-export.json'] }); });
   await page.locator('.data-action-card', { hasText: '导入配置' }).click();

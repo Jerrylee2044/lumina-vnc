@@ -28,7 +28,7 @@ import type {
   Session,
   Settings as SettingsType,
 } from './types';
-import { DEFAULT_SETTINGS } from './types';
+import { DEFAULT_JUMP, DEFAULT_RDP, DEFAULT_SETTINGS, DEFAULT_SSH, DEFAULT_TERMINAL } from './types';
 import {
   errorMessage,
   formatClock,
@@ -89,6 +89,7 @@ function presetFromSession(session: Session): Connection {
     ssh: { ...session.ssh },
     monitor: { enabled: false, host: '', port: 22, user: '', keyPath: '', authMode: 'key', hasPassword: false },
     rdp: { ...session.rdp },
+    terminal: { ...session.terminal, jump: { ...session.terminal.jump } },
     securityMode: session.securityMode,
     caCertPath: session.caCertPath,
     hasPassword: session.hasPassword,
@@ -218,7 +219,43 @@ export default function App() {
   );
 
   const handleQuickConnect = useCallback(
-    (host: string, port: number, user: string) => {
+    (host: string, port: number, user: string, protocol: 'vnc' | 'rdp' | 'ssh' = 'vnc') => {
+      if (protocol === 'ssh' || protocol === 'rdp') {
+        setModal({
+          type: 'connection',
+          editing: null,
+          preset: {
+            id: '',
+            name: host,
+            host,
+            port,
+            username: user,
+            group: '未分组',
+            tags: [],
+            favorite: false,
+            notes: '',
+            color: '',
+            viewOnly: false,
+            shared: true,
+            scaleMode: 'fit',
+            zoom: 100,
+            qualityLevel: settingsRef.current.defaultQuality,
+            compressionLevel: settingsRef.current.defaultCompression,
+            protocol,
+            ssh: { ...DEFAULT_SSH },
+            monitor: { enabled: false, host: '', port: 22, user: '', keyPath: '', authMode: 'key', hasPassword: false },
+            rdp: { ...DEFAULT_RDP },
+            terminal: { ...DEFAULT_TERMINAL, jump: { ...DEFAULT_JUMP } },
+            securityMode: 'auto',
+            caCertPath: '',
+            hasPassword: false,
+            createdAt: 0,
+            updatedAt: 0,
+            lastConnectedAt: null,
+          },
+        });
+        return;
+      }
       openSession(makeQuickSession(host, port, user, settingsRef.current));
     },
     [openSession]
@@ -240,7 +277,7 @@ export default function App() {
   quickTargetRef.current = (raw: string) => {
     try {
       const target = parseQuickTarget(raw);
-      handleQuickConnect(target.host, target.port, target.user);
+      handleQuickConnect(target.host, target.port, target.user, target.protocol);
     } catch (err) {
       toast.push(`无法解析命令行目标 “${raw}”：${errorMessage(err)}`, 'error', 4500);
     }

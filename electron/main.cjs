@@ -9,6 +9,7 @@ const { SshForwardManager } = require('./ssh-forward.cjs');
 const { RemoteMonitorManager } = require('./monitor.cjs');
 const { SftpManager } = require('./sftp.cjs');
 const { RdpManager } = require('./rdp.cjs');
+const { SshTerminalManager } = require('./ssh-terminal.cjs');
 const { Provisioner } = require('./provision.cjs');
 const { probe } = require('./diagnostics.cjs');
 const { DemoVncServer } = require('./demo-server.cjs');
@@ -43,6 +44,7 @@ let forwardManager = null;
 let monitorManager = null;
 let sftpManager = null;
 let rdpManager = null;
+let sshTerminalManager = null;
 let provisioner = null;
 let demoServer = null;
 let pendingQuickTarget = null;
@@ -243,6 +245,19 @@ function registerIpc() {
     return { saved: true, path: result.filePath };
   });
 
+  register('files:save-text', async (event, { text, suggestedName, extension } = {}) => {
+    const ext = String(extension || 'cast').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'txt';
+    const safeName = String(suggestedName || `lumina-terminal.${ext}`).replace(/[\\/:*?"<>|]/g, '_');
+    const result = await dialog.showSaveDialog(getWindow(event), {
+      title: ext === 'cast' ? '保存终端录制' : '导出终端缓冲区',
+      defaultPath: path.join(app.getPath('documents'), safeName),
+      filters: [{ name: ext === 'cast' ? 'asciicast 终端录制' : '文本文件', extensions: [ext] }],
+    });
+    if (result.canceled || !result.filePath) return { saved: false };
+    fs.writeFileSync(result.filePath, String(text == null ? '' : text), 'utf8');
+    return { saved: true, path: result.filePath };
+  });
+
   register('files:save-video', async (event, { bytes, suggestedName } = {}) => {
     if (!bytes || typeof bytes.byteLength !== 'number') throw new Error('无效的录制数据');
     const safeName = String(suggestedName || 'lumina-recording.webm').replace(/[\\/:*?"<>|]/g, '_');
@@ -420,6 +435,21 @@ function registerIpc() {
   });
   register('monitor:stop', (_event, monitorId) => monitorManager.stop(monitorId));
 
+  register('sshterm:open', async (_event, options = {}) => {
+    const config = store.getTerminalConfig(String(options.connectionId || ''));
+    if (!config) throw new Error('SSH 连接需要先保存连接并填写主机与用户名');
+    return sshTerminalManager.open(config, { cols: options.cols, rows: options.rows });
+  });
+  register('sshterm:write', (_event, termId, data, broadcast) => sshTerminalManager.write(termId, data, broadcast));
+  register('sshterm:resize', (_event, termId, cols, rows) => sshTerminalManager.resize(termId, cols, rows));
+  register('sshterm:close', (_event, termId) => sshTerminalManager.close(termId));
+  register('sshterm:trust-host-key', (_event, hostKey) => ({
+    ok: Boolean(sshTerminalManager.trustHostKey(hostKey)),
+  }));
+  register('sshterm:clear-host-key', (_event, host, port) => ({
+    cleared: sshTerminalManager.clearHostKey(host, port),
+  }));
+
   register('rdp:open', async (_event, options = {}) => {
     const config = store.getRdpConfig(String(options.connectionId || ''));
     if (!config) throw new Error('RDP 连接需要先保存连接并填写主机地址');
@@ -480,6 +510,9 @@ function wireEvents() {
   rdpManager = new RdpManager((channel, payload) => {
     sendToRenderer(channel === 'rdp:closed' ? 'rdp:closed' : channel, payload);
   });
+  sshTerminalManager = new SshTerminalManager((channel, payload) => {
+    sendToRenderer(channel, payload);
+  }, store);
   provisioner = new Provisioner({
     emit: (event) => sendToRenderer('provision:event', event),
     store,
@@ -540,6 +573,9 @@ app.on('before-quit', () => {
   } catch {}
   try {
     rdpManager?.closeAll();
+  } catch {}
+  try {
+    sshTerminalManager?.closeAll();
   } catch {}
   for (const rec of recordingSessions.values()) {
     try {

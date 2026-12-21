@@ -1,7 +1,7 @@
 {
   "name": "lumina-vnc",
   "productName": "Lumina VNC",
-  "version": "1.1.4",
+  "version": "1.2.0",
   "description": "Lumina VNC — 精致、功能完整的现代 VNC 远程桌面客户端",
   "main": "electron/main.cjs",
   "author": "Lumina",
@@ -20,14 +20,19 @@
     "test:x509": "node scripts/e2e-x509.cjs",
     "test:provision": "node scripts/e2e-provision.cjs",
     "test:packaged": "node scripts/e2e-packaged.cjs",
-    "test": "npm run test:demo && npm run test:full && npm run test:reconnect && npm run test:x509 && npm run test:monitor && npm run test:rdp",
+    "test": "npm run test:demo && npm run test:full && npm run test:reconnect && npm run test:x509 && npm run test:monitor && npm run test:rdp && npm run test:ssh",
     "dist:dir": "npm run build && electron-builder --linux dir",
     "dist": "npm run build && electron-builder --linux AppImage",
     "test:monitor": "node scripts/e2e-monitor.cjs",
     "dist:deb": "npm run build && electron-builder --linux deb",
-    "test:rdp": "node scripts/e2e-rdp.cjs"
+    "test:rdp": "node scripts/e2e-rdp.cjs",
+    "test:ssh": "node scripts/e2e-ssh.cjs"
   },
   "dependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/addon-search": "^0.16.0",
+    "@xterm/addon-web-links": "^0.12.0",
+    "@xterm/xterm": "^6.0.0",
     "guacamole-common-js": "^1.6.0",
     "pngjs": "^7.0.0",
     "ssh2": "^1.17.0",

@@ -49,7 +49,7 @@ interface HomeViewProps {
   appInfo: AppInfo | null;
   sidebarCollapsed: boolean;
   onToggleSidebar: () => void;
-  onQuickConnect: (host: string, port: number, user: string) => void;
+  onQuickConnect: (host: string, port: number, user: string, protocol?: 'vnc' | 'rdp' | 'ssh') => void;
   onConnect: (conn: Connection) => void;
   onNewConnection: () => void;
   onProvision: () => void;
@@ -123,7 +123,7 @@ export function HomeView({
     try {
       const target = parseQuickTarget(quick);
       setQuickError('');
-      onQuickConnect(target.host, target.port, target.user);
+      onQuickConnect(target.host, target.port, target.user, target.protocol);
     } catch (err) {
       setQuickError(err instanceof Error ? err.message : '地址格式不正确');
     }
@@ -373,7 +373,8 @@ export function HomeView({
                             <div className="conn-addr">
                               <span className="mono">{endpointLabel(conn.host, conn.port, conn.ssh)}</span>
                               {conn.protocol === 'rdp' && <span className="conn-mini-badge">RDP</span>}
-                              {conn.protocol !== 'rdp' && conn.ssh.enabled && (
+                              {conn.protocol === 'ssh' && <span className="conn-mini-badge">SSH</span>}
+                              {conn.protocol === 'vnc' && conn.ssh.enabled && (
                                 <span className="conn-mini-badge">
                                   <Shield size={10} /> SSH
                                 </span>

@@ -48,7 +48,21 @@ interface FormState {
   compressionLevel: number;
   password: string;
   clearPassword: boolean;
-  protocol: 'vnc' | 'rdp';
+  protocol: 'vnc' | 'rdp' | 'ssh';
+  termAuthMode: 'key' | 'password';
+  termKeyPath: string;
+  termKeyPassphrase: string;
+  termFontSize: number;
+  termScrollback: number;
+  termTerm: string;
+  jumpEnabled: boolean;
+  jumpHost: string;
+  jumpPort: string;
+  jumpUser: string;
+  jumpAuthMode: 'key' | 'password';
+  jumpKeyPath: string;
+  jumpPassword: string;
+  jumpKeyPassphrase: string;
   rdpDomain: string;
   rdpSecurity: 'any' | 'nla' | 'nla-ext' | 'tls' | 'rdp';
   rdpIgnoreCert: boolean;
@@ -96,7 +110,21 @@ function buildInitial(
       compressionLevel: editing.compressionLevel,
       password: '',
       clearPassword: false,
-      protocol: editing.protocol === 'rdp' ? 'rdp' : 'vnc',
+      protocol: editing.protocol === 'rdp' ? 'rdp' : editing.protocol === 'ssh' ? 'ssh' : 'vnc',
+      termAuthMode: editing.terminal?.authMode === 'key' ? 'key' : 'password',
+      termKeyPath: editing.terminal?.keyPath || '',
+      termKeyPassphrase: '',
+      termFontSize: editing.terminal?.fontSize || 14,
+      termScrollback: editing.terminal?.scrollback || 5000,
+      termTerm: editing.terminal?.term || 'xterm-256color',
+      jumpEnabled: Boolean(editing.terminal?.jump?.enabled),
+      jumpHost: editing.terminal?.jump?.host || '',
+      jumpPort: String(editing.terminal?.jump?.port || 22),
+      jumpUser: editing.terminal?.jump?.user || '',
+      jumpAuthMode: editing.terminal?.jump?.authMode === 'key' ? 'key' : 'password',
+      jumpKeyPath: editing.terminal?.jump?.keyPath || '',
+      jumpPassword: '',
+      jumpKeyPassphrase: '',
       rdpDomain: editing.rdp?.domain || '',
       rdpSecurity: editing.rdp?.security || 'any',
       rdpIgnoreCert: editing.rdp?.ignoreCert !== false,
@@ -136,6 +164,20 @@ function buildInitial(
     password: '',
     clearPassword: false,
     protocol: 'vnc',
+    termAuthMode: 'password',
+    termKeyPath: '',
+    termKeyPassphrase: '',
+    termFontSize: 14,
+    termScrollback: 5000,
+    termTerm: 'xterm-256color',
+    jumpEnabled: false,
+    jumpHost: '',
+    jumpPort: '22',
+    jumpUser: '',
+    jumpAuthMode: 'password',
+    jumpKeyPath: '',
+    jumpPassword: '',
+    jumpKeyPassphrase: '',
     rdpDomain: '',
     rdpSecurity: 'any',
     rdpIgnoreCert: true,
@@ -172,6 +214,9 @@ export function ConnectionModal({
   const [showPassword, setShowPassword] = useState(false);
   const [showSshPassword, setShowSshPassword] = useState(false);
   const [showMonitorPassword, setShowMonitorPassword] = useState(false);
+  const [showTermPassphrase, setShowTermPassphrase] = useState(false);
+  const [showJumpPassword, setShowJumpPassword] = useState(false);
+  const [showJumpPassphrase, setShowJumpPassphrase] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [testing, setTesting] = useState(false);
@@ -183,16 +228,42 @@ export function ConnectionModal({
     if (error) setError('');
   };
 
-  const chooseProtocol = (protocol: 'vnc' | 'rdp') => {
+  const applyTemplate = (template: 'vnc' | 'rdp' | 'ssh' | 'ssh-jump') => {
+    setForm((prev) => ({
+      ...prev,
+      protocol: template === 'rdp' ? 'rdp' : template === 'ssh' || template === 'ssh-jump' ? 'ssh' : 'vnc',
+      port: template === 'rdp' ? '3389' : template === 'ssh' || template === 'ssh-jump' ? '22' : '5900',
+      rdpSecurity: 'any',
+      rdpIgnoreCert: true,
+      termAuthMode: 'password',
+      termFontSize: 14,
+      termScrollback: 5000,
+      termTerm: 'xterm-256color',
+      jumpEnabled: template === 'ssh-jump',
+      jumpPort: '22',
+      jumpAuthMode: 'password',
+      jumpHost: template === 'ssh-jump' ? prev.jumpHost : '',
+      jumpUser: template === 'ssh-jump' ? prev.jumpUser : '',
+      sshEnabled: false,
+      monitorEnabled: false,
+    }));
+    setProbe(null);
+    setProbeError('');
+    if (error) setError('');
+  };
+
+  const chooseProtocol = (protocol: 'vnc' | 'rdp' | 'ssh') => {
     setForm((prev) => ({
       ...prev,
       protocol,
       port:
-        protocol === 'rdp' && (prev.port === '5900' || !prev.port)
+        protocol === 'rdp' && (prev.port === '5900' || prev.port === '22' || !prev.port)
           ? '3389'
-          : protocol === 'vnc' && prev.port === '3389'
-            ? '5900'
-            : prev.port,
+          : protocol === 'ssh' && (prev.port === '5900' || prev.port === '3389' || !prev.port)
+            ? '22'
+            : protocol === 'vnc' && (prev.port === '3389' || prev.port === '22')
+              ? '5900'
+              : prev.port,
     }));
     setProbe(null);
     setProbeError('');
@@ -215,6 +286,24 @@ export function ConnectionModal({
     if (!Number.isInteger(port) || port < 1 || port > 65535) return '端口必须在 1–65535 之间';
     if (form.protocol === 'rdp') {
       if (!form.username.trim()) return 'RDP 连接需要填写 Windows 用户名';
+      return '';
+    }
+    if (form.protocol === 'ssh') {
+      if (!form.username.trim()) return 'SSH 连接需要填写用户名';
+      if (form.termAuthMode === 'password') {
+        const hasSaved = Boolean(editing?.hasPassword && editing?.terminal?.authMode === 'password');
+        if (!form.password && !hasSaved) return 'SSH 密码认证必须填写登录密码';
+      }
+      if (form.jumpEnabled) {
+        if (!form.jumpHost.trim()) return '启用跳板机时必须填写跳板机主机';
+        if (!form.jumpUser.trim()) return '启用跳板机时必须填写跳板机用户名';
+        const jp = Number(form.jumpPort);
+        if (!Number.isInteger(jp) || jp < 1 || jp > 65535) return '跳板机端口必须在 1–65535 之间';
+        if (form.jumpAuthMode === 'password') {
+          const hasSavedJump = Boolean(editing?.terminal?.jump?.hasPassword && editing?.terminal?.jump?.authMode === 'password');
+          if (!form.jumpPassword && !hasSavedJump) return '密码认证的跳板机必须填写跳板机密码';
+        }
+      }
       return '';
     }
     if (form.sshEnabled) {
@@ -258,6 +347,11 @@ export function ConnectionModal({
     if (form.protocol === 'rdp') {
       setProbe(null);
       setProbeError('RDP 连接将在保存后由内置 FreeRDP 引擎建立，点击“连接”即可验证登录。');
+      return;
+    }
+    if (form.protocol === 'ssh') {
+      setProbe(null);
+      setProbeError('SSH 终端将在保存后建立连接并校验主机指纹，点击“连接”即可验证登录。');
       return;
     }
     if (form.sshEnabled) {
@@ -319,8 +413,26 @@ export function ConnectionModal({
           security: form.rdpSecurity,
           ignoreCert: form.rdpIgnoreCert,
         },
+        terminal: {
+          authMode: form.termAuthMode,
+          keyPath: form.termAuthMode === 'key' ? form.termKeyPath.trim() : '',
+          keyPassphrase: form.termAuthMode === 'key' && form.termKeyPassphrase ? form.termKeyPassphrase : undefined,
+          fontSize: form.termFontSize,
+          scrollback: form.termScrollback,
+          term: form.termTerm.trim() || 'xterm-256color',
+          jump: {
+            enabled: form.jumpEnabled,
+            host: form.jumpHost.trim(),
+            port: Number(form.jumpPort) || 22,
+            user: form.jumpUser.trim(),
+            authMode: form.jumpAuthMode,
+            keyPath: form.jumpAuthMode === 'key' ? form.jumpKeyPath.trim() : '',
+            password: form.jumpAuthMode === 'password' && form.jumpPassword ? form.jumpPassword : undefined,
+            keyPassphrase: form.jumpAuthMode === 'key' && form.jumpKeyPassphrase ? form.jumpKeyPassphrase : undefined,
+          },
+        },
         ssh:
-          form.protocol === 'rdp'
+          form.protocol !== 'vnc'
             ? { enabled: false, host: '', port: 22, user: '', keyPath: '', authMode: 'key' }
             : {
                 enabled: form.sshEnabled,
@@ -332,7 +444,7 @@ export function ConnectionModal({
                 password: form.sshAuthMode === 'password' && form.sshPassword ? form.sshPassword : undefined,
               },
         monitor:
-          form.protocol === 'rdp'
+          form.protocol !== 'vnc'
             ? { enabled: false, host: '', port: 22, user: '', keyPath: '', authMode: 'key' }
             : {
                 enabled: form.monitorEnabled,
@@ -343,8 +455,8 @@ export function ConnectionModal({
                 authMode: form.monitorAuthMode,
                 password: form.monitorAuthMode === 'password' && form.monitorPassword ? form.monitorPassword : undefined,
               },
-        securityMode: form.protocol === 'rdp' ? 'auto' : form.securityMode,
-        caCertPath: form.protocol === 'rdp' ? '' : form.securityMode === 'x509plain' ? form.caCertPath.trim() : '',
+        securityMode: form.protocol === 'vnc' ? form.securityMode : 'auto',
+        caCertPath: form.protocol === 'vnc' && form.securityMode === 'x509plain' ? form.caCertPath.trim() : '',
         password: form.clearPassword ? undefined : form.password || undefined,
         clearPassword: form.clearPassword || undefined,
       };
@@ -367,7 +479,7 @@ export function ConnectionModal({
           </div>
           <div className="modal-head-copy">
             <h2 id="connection-modal-title">{editing ? '编辑连接' : '新建连接'}</h2>
-            <p>{editing ? '修改连接参数与会话偏好，保存后立即生效。' : '保存一台远程 VNC 或 RDP（Windows）主机，随时一键连接。'}</p>
+            <p>{editing ? '修改连接参数与会话偏好，保存后立即生效。' : '保存一台远程 VNC、RDP（Windows）或 SSH 主机，随时一键连接。'}</p>
           </div>
           <button
             type="button"
@@ -387,6 +499,27 @@ export function ConnectionModal({
             <div className="form-section-title">基本信息</div>
             <div className="form-grid">
               <div className="field form-span-2">
+                <span className="field-label">连接模板</span>
+                <div className="segmented template-switch">
+                  {(
+                    [
+                      ['vnc', 'VNC 标准'],
+                      ['rdp', 'RDP Windows'],
+                      ['ssh', 'SSH 终端'],
+                      ['ssh-jump', 'SSH 跳板机'],
+                    ] as [FormState['protocol'] | 'ssh-jump', string][]
+                  ).map(([template, label]) => (
+                    <button
+                      key={template}
+                      type="button"
+                      onClick={() => applyTemplate(template as 'vnc' | 'rdp' | 'ssh' | 'ssh-jump')}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="field form-span-2">
                 <span className="field-label">远程协议</span>
                 <div className="segmented protocol-switch">
                   <button
@@ -402,6 +535,13 @@ export function ConnectionModal({
                     onClick={() => chooseProtocol('rdp')}
                   >
                     RDP（Windows 远程桌面）
+                  </button>
+                  <button
+                    type="button"
+                    className={form.protocol === 'ssh' ? 'active' : ''}
+                    onClick={() => chooseProtocol('ssh')}
+                  >
+                    SSH（终端）
                   </button>
                 </div>
               </div>
@@ -438,7 +578,13 @@ export function ConnectionModal({
                   className="input mono"
                   value={form.host}
                   onChange={(e) => set('host', e.target.value)}
-                  placeholder={form.protocol === 'rdp' ? '192.168.1.50 或 windows.example.com' : '192.168.1.20 或 vnc.example.com'}
+                  placeholder={
+                    form.protocol === 'rdp'
+                      ? '192.168.1.50 或 windows.example.com'
+                      : form.protocol === 'ssh'
+                        ? '192.168.1.30 或 server.example.com'
+                        : '192.168.1.20 或 vnc.example.com'
+                  }
                   spellCheck={false}
                   autoComplete="off"
                 />
@@ -449,7 +595,7 @@ export function ConnectionModal({
                   className="input mono"
                   value={form.port}
                   onChange={(e) => set('port', e.target.value.replace(/[^\d]/g, ''))}
-                  placeholder={form.protocol === 'rdp' ? '3389' : '5900'}
+                  placeholder={form.protocol === 'rdp' ? '3389' : form.protocol === 'ssh' ? '22' : '5900'}
                   inputMode="numeric"
                   maxLength={5}
                 />
@@ -486,21 +632,27 @@ export function ConnectionModal({
             </div>
             <div className="form-grid">
               <label className="field">
-                <span className="field-label">{form.protocol === 'rdp' ? 'Windows 用户名' : '用户名'}</span>
+                <span className="field-label">{form.protocol === 'rdp' ? 'Windows 用户名' : form.protocol === 'ssh' ? 'SSH 用户名' : '用户名'}</span>
                 <div className="input-wrap">
                   <KeyRound size={14} />
                   <input
                     className="input"
                     value={form.username}
                     onChange={(e) => set('username', e.target.value)}
-                    placeholder={form.protocol === 'rdp' ? 'Windows 登录用户名（例如 Administrator）' : 'VNC 密码认证可留空'}
+                    placeholder={
+                      form.protocol === 'rdp'
+                        ? 'Windows 登录用户名（例如 Administrator）'
+                        : form.protocol === 'ssh'
+                          ? 'SSH 登录用户名（例如 root 或 ubuntu）'
+                          : 'VNC 密码认证可留空'
+                    }
                     autoComplete="off"
                     spellCheck={false}
                   />
                 </div>
               </label>
               <label className="field">
-                <span className="field-label">{form.protocol === 'rdp' ? 'Windows 密码' : '密码'}</span>
+                <span className="field-label">{form.protocol === 'rdp' ? 'Windows 密码' : form.protocol === 'ssh' ? 'SSH 密码' : '密码'}</span>
                 <div className="input-wrap">
                   <Lock size={14} />
                   <input
@@ -513,9 +665,13 @@ export function ConnectionModal({
                         ? '已保存（留空则保持不变）'
                         : form.protocol === 'rdp'
                           ? 'Windows 登录密码'
-                          : form.securityMode === 'x509plain'
-                            ? 'X509Plain 登录密码'
-                            : 'VNC 认证密码（可留空，连接时输入）'
+                          : form.protocol === 'ssh'
+                            ? form.termAuthMode === 'password'
+                              ? 'SSH 登录密码'
+                              : '密钥认证时可留空'
+                            : form.securityMode === 'x509plain'
+                              ? 'X509Plain 登录密码'
+                              : 'VNC 认证密码（可留空，连接时输入）'
                     }
                     autoComplete="new-password"
                     spellCheck={false}
@@ -547,7 +703,7 @@ export function ConnectionModal({
                 )}
               </div>
 
-              {form.protocol !== 'rdp' && (
+              {form.protocol === 'vnc' && (
               <div className="field form-span-2">
                 <span className="field-label">安全模式</span>
                 <div className="security-choice">
@@ -652,9 +808,261 @@ export function ConnectionModal({
             </section>
           )}
 
+          {form.protocol === 'ssh' && (
+            <section className="form-section">
+              <div className="form-section-title">
+                SSH 终端选项
+                <span className="form-section-badge">
+                  <Terminal size={12} /> 交互式终端
+                </span>
+              </div>
+              <div className="form-grid">
+                <div className="field">
+                  <span className="field-label">SSH 认证方式</span>
+                  <div className="segmented">
+                    <button
+                      type="button"
+                      className={form.termAuthMode === 'password' ? 'active' : ''}
+                      onClick={() => set('termAuthMode', 'password')}
+                    >
+                      账号密码
+                    </button>
+                    <button
+                      type="button"
+                      className={form.termAuthMode === 'key' ? 'active' : ''}
+                      onClick={() => set('termAuthMode', 'key')}
+                    >
+                      私钥 / ssh-agent
+                    </button>
+                  </div>
+                </div>
+                {form.termAuthMode === 'key' ? (
+                  <>
+                    <label className="field">
+                      <span className="field-label">私钥路径（可选）</span>
+                      <input
+                        className="input mono"
+                        value={form.termKeyPath}
+                        onChange={(e) => set('termKeyPath', e.target.value)}
+                        placeholder="~/.ssh/id_ed25519 或留空使用 ssh-agent"
+                        spellCheck={false}
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">私钥口令（可选）</span>
+                      <div className="input-wrap">
+                        <Lock size={14} />
+                        <input
+                          className="input has-suffix"
+                          type={showTermPassphrase ? 'text' : 'password'}
+                          value={form.termKeyPassphrase}
+                          onChange={(e) => set('termKeyPassphrase', e.target.value)}
+                          placeholder={
+                            editing?.terminal?.hasKeyPassphrase
+                              ? '已保存（留空则保持不变）'
+                              : '私钥设置了口令时填写'
+                          }
+                          autoComplete="new-password"
+                          spellCheck={false}
+                        />
+                        <button
+                          type="button"
+                          className="icon-btn input-suffix-btn"
+                          onClick={() => setShowTermPassphrase((v) => !v)}
+                          aria-label={showTermPassphrase ? '隐藏私钥口令' : '显示私钥口令'}
+                        >
+                          {showTermPassphrase ? <EyeOff size={15} /> : <Eye size={15} />}
+                        </button>
+                      </div>
+                    </label>
+                  </>
+                ) : (
+                  <p className="field-hint form-span-2">
+                    使用上方填写的 SSH 密码登录；密码与私钥口令都会加密保存在本地。
+                  </p>
+                )}
+                <label className="field">
+                  <span className="field-label">终端字号</span>
+                  <input
+                    className="input mono"
+                    type="number"
+                    min={8}
+                    max={32}
+                    value={form.termFontSize}
+                    onChange={(e) => set('termFontSize', Math.min(32, Math.max(8, Number(e.target.value) || 14)))}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">滚动缓冲行数</span>
+                  <input
+                    className="input mono"
+                    type="number"
+                    min={100}
+                    max={50000}
+                    step={100}
+                    value={form.termScrollback}
+                    onChange={(e) => set('termScrollback', Math.min(50000, Math.max(100, Number(e.target.value) || 5000)))}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">TERM 类型</span>
+                  <input
+                    className="input mono"
+                    value={form.termTerm}
+                    onChange={(e) => set('termTerm', e.target.value)}
+                    placeholder="xterm-256color"
+                    spellCheck={false}
+                  />
+                </label>
+                <div className="field form-span-2">
+                  <div className="switch-row" style={{ paddingTop: 0 }}>
+                    <div className="switch-copy">
+                      <div className="switch-title">通过跳板机连接（ProxyJump）</div>
+                      <div className="switch-desc">先登录跳板机，再通过 SSH 端口转发连接目标主机；SFTP 与资源监控同样复用该跳板机。</div>
+                    </div>
+                    <button
+                      type="button"
+                      className={`switch ${form.jumpEnabled ? 'on' : ''}`}
+                      onClick={() => set('jumpEnabled', !form.jumpEnabled)}
+                      aria-pressed={form.jumpEnabled}
+                      aria-label="启用跳板机"
+                    />
+                  </div>
+                </div>
+                {form.jumpEnabled && (
+                  <div className="form-grid form-span-2 form-grid-ssh jump-grid">
+                    <label className="field">
+                      <span className="field-label">跳板机主机</span>
+                      <input
+                        className="input mono"
+                        value={form.jumpHost}
+                        onChange={(e) => set('jumpHost', e.target.value)}
+                        placeholder="bastion.example.com"
+                        spellCheck={false}
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">跳板机端口</span>
+                      <input
+                        className="input mono"
+                        value={form.jumpPort}
+                        onChange={(e) => set('jumpPort', e.target.value.replace(/[^\d]/g, ''))}
+                        placeholder="22"
+                        inputMode="numeric"
+                        maxLength={5}
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">跳板机用户名</span>
+                      <input
+                        className="input mono"
+                        value={form.jumpUser}
+                        onChange={(e) => set('jumpUser', e.target.value)}
+                        placeholder="jumpuser"
+                        spellCheck={false}
+                      />
+                    </label>
+                    <div className="field">
+                      <span className="field-label">跳板机认证方式</span>
+                      <div className="segmented">
+                        <button
+                          type="button"
+                          className={form.jumpAuthMode === 'password' ? 'active' : ''}
+                          onClick={() => set('jumpAuthMode', 'password')}
+                        >
+                          账号密码
+                        </button>
+                        <button
+                          type="button"
+                          className={form.jumpAuthMode === 'key' ? 'active' : ''}
+                          onClick={() => set('jumpAuthMode', 'key')}
+                        >
+                          私钥
+                        </button>
+                      </div>
+                    </div>
+                    {form.jumpAuthMode === 'password' ? (
+                      <label className="field form-span-2">
+                        <span className="field-label">跳板机密码</span>
+                        <div className="input-wrap">
+                          <Lock size={14} />
+                          <input
+                            className="input has-suffix"
+                            type={showJumpPassword ? 'text' : 'password'}
+                            value={form.jumpPassword}
+                            onChange={(e) => set('jumpPassword', e.target.value)}
+                            placeholder={
+                              editing?.terminal?.jump?.hasPassword && editing.terminal.jump.authMode === 'password'
+                                ? '已保存（留空则保持不变）'
+                                : '跳板机登录密码'
+                            }
+                            autoComplete="new-password"
+                            spellCheck={false}
+                          />
+                          <button
+                            type="button"
+                            className="icon-btn input-suffix-btn"
+                            onClick={() => setShowJumpPassword((v) => !v)}
+                            aria-label={showJumpPassword ? '隐藏跳板机密码' : '显示跳板机密码'}
+                          >
+                            {showJumpPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                          </button>
+                        </div>
+                      </label>
+                    ) : (
+                      <>
+                        <label className="field">
+                          <span className="field-label">跳板机私钥路径</span>
+                          <input
+                            className="input mono"
+                            value={form.jumpKeyPath}
+                            onChange={(e) => set('jumpKeyPath', e.target.value)}
+                            placeholder="~/.ssh/id_ed25519 或留空使用 ssh-agent"
+                            spellCheck={false}
+                          />
+                        </label>
+                        <label className="field">
+                          <span className="field-label">跳板机私钥口令（可选）</span>
+                          <div className="input-wrap">
+                            <Lock size={14} />
+                            <input
+                              className="input has-suffix"
+                              type={showJumpPassphrase ? 'text' : 'password'}
+                              value={form.jumpKeyPassphrase}
+                              onChange={(e) => set('jumpKeyPassphrase', e.target.value)}
+                              placeholder={
+                                editing?.terminal?.jump?.hasKeyPassphrase && editing.terminal.jump.authMode === 'key'
+                                  ? '已保存（留空则保持不变）'
+                                  : '私钥口令，无则留空'
+                              }
+                              autoComplete="new-password"
+                              spellCheck={false}
+                            />
+                            <button
+                              type="button"
+                              className="icon-btn input-suffix-btn"
+                              onClick={() => setShowJumpPassphrase((v) => !v)}
+                              aria-label={showJumpPassphrase ? '隐藏跳板机私钥口令' : '显示跳板机私钥口令'}
+                            >
+                              {showJumpPassphrase ? <EyeOff size={15} /> : <Eye size={15} />}
+                            </button>
+                          </div>
+                        </label>
+                      </>
+                    )}
+                  </div>
+                )}
+                <p className="field-hint form-span-2">
+                  SSH 会话建立后会自动复用同一凭据连接左侧 SFTP 与右侧远程资源监控；首次连接需确认服务器主机指纹。
+                </p>
+              </div>
+            </section>
+          )}
+
           <section className="form-section">
             <div className="form-section-title">会话选项</div>
             <div className="form-grid">
+              {form.protocol !== 'ssh' && (
               <div className="field">
                 <span className="field-label">默认画面适配</span>
                 <div className="segmented">
@@ -676,7 +1084,8 @@ export function ConnectionModal({
                   ))}
                 </div>
               </div>
-              {form.protocol !== 'rdp' && (
+              )}
+              {form.protocol === 'vnc' && (
               <div className="field">
                 <span className="field-label">
                   画质与压缩 <span className="field-inline-value">{qualityLabel}</span>
@@ -738,7 +1147,7 @@ export function ConnectionModal({
             </div>
           </section>
 
-          {form.protocol !== 'rdp' && (
+          {form.protocol === 'vnc' && (
             <>
           <section className="form-section">
             <div className="form-section-title">
