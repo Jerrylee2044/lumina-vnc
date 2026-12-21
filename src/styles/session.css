@@ -1815,3 +1815,17 @@
 [data-theme='light'] .ssh-term-chip {
   color: #1b2235;
 }
+
+/* ----------------------------- Agent RDP canvas ----------------------------- */
+
+.rdp-agent-canvas {
+  display: block;
+  outline: none;
+  background: #000;
+  flex-shrink: 0;
+  cursor: default;
+}
+
+.rdp-agent-canvas:focus {
+  outline: none;
+}

@@ -9,6 +9,7 @@ const { SshForwardManager } = require('./ssh-forward.cjs');
 const { RemoteMonitorManager } = require('./monitor.cjs');
 const { SftpManager } = require('./sftp.cjs');
 const { RdpManager } = require('./rdp.cjs');
+const { AgentRdpManager } = require('./rdp-agent.cjs');
 const { SshTerminalManager } = require('./ssh-terminal.cjs');
 const { Provisioner } = require('./provision.cjs');
 const { probe } = require('./diagnostics.cjs');
@@ -44,6 +45,7 @@ let forwardManager = null;
 let monitorManager = null;
 let sftpManager = null;
 let rdpManager = null;
+let agentRdpManager = null;
 let sshTerminalManager = null;
 let provisioner = null;
 let demoServer = null;
@@ -453,9 +455,20 @@ function registerIpc() {
   register('rdp:open', async (_event, options = {}) => {
     const config = store.getRdpConfig(String(options.connectionId || ''));
     if (!config) throw new Error('RDP 连接需要先保存连接并填写主机地址');
+    const useAgent =
+      process.platform === 'win32' ||
+      process.env.LUMINA_RDP_ENGINE === 'agent' ||
+      Boolean(process.env.LUMINA_AGENT_RDP_BIN);
+    if (useAgent) {
+      return agentRdpManager.open({ ...config, width: options.width, height: options.height });
+    }
     return rdpManager.open({ ...config, width: options.width, height: options.height });
   });
-  register('rdp:close', (_event, rdpId) => rdpManager.close(rdpId));
+  register('rdp:close', (_event, rdpId) => {
+    const agentResult = agentRdpManager.close(rdpId);
+    if (agentResult.closed) return agentResult;
+    return rdpManager.close(rdpId);
+  });
 
   register('sftp:open', async (_event, connectionId) => {
     const config = store.getSshAccessConfig(String(connectionId || ''));
@@ -509,6 +522,9 @@ function wireEvents() {
   });
   rdpManager = new RdpManager((channel, payload) => {
     sendToRenderer(channel === 'rdp:closed' ? 'rdp:closed' : channel, payload);
+  });
+  agentRdpManager = new AgentRdpManager((channel, payload) => {
+    sendToRenderer(channel, payload);
   });
   sshTerminalManager = new SshTerminalManager((channel, payload) => {
     sendToRenderer(channel, payload);
@@ -573,6 +589,9 @@ app.on('before-quit', () => {
   } catch {}
   try {
     rdpManager?.closeAll();
+  } catch {}
+  try {
+    agentRdpManager?.closeAll();
   } catch {}
   try {
     sshTerminalManager?.closeAll();

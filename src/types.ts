@@ -214,6 +214,7 @@ export interface Session {
   width: number;
   height: number;
   rfbVersion: string;
+  rdpEngine?: 'guacd' | 'agent';
   startedAt: number | null;
 }
 
@@ -451,7 +452,13 @@ export interface LuminaApi {
     onStats: (cb: (stats: RemoteMonitorStats) => void) => () => void;
   };
   rdp: {
-    open: (options: { connectionId: string; width?: number; height?: number }) => Promise<{ rdpId: string; wsUrl: string; target: { host: string; port: number } }>;
+    open: (options: { connectionId: string; width?: number; height?: number }) => Promise<{
+      engine?: 'guacd' | 'agent';
+      rdpId: string;
+      wsUrl: string;
+      target: { host: string; port: number };
+      viewport?: { width: number; height: number };
+    }>;
     close: (rdpId: string) => Promise<{ closed: boolean }>;
     onClosed: (cb: (event: { rdpId: string; reason: string }) => void) => () => void;
   };

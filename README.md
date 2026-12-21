@@ -7,9 +7,9 @@
 ![Electron](https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white)
 ![noVNC](https://img.shields.io/badge/noVNC-1.7-6c63ff.svg)
-![Version](https://img.shields.io/badge/version-1.2.0-8b7bff.svg)
+![Version](https://img.shields.io/badge/version-1.2.1-8b7bff.svg)
 
-Lumina VNC 是一款基于 **Electron + React + noVNC + Guacamole/FreeRDP + xterm.js** 的现代远程连接客户端，支持 VNC、RDP（Windows 远程桌面）与 SSH（交互式终端）。它把命令行工具的强大能力装进一个精致、顺手的桌面应用：多标签会话、X509Plain/TLS、SSH 终端、跳板机、主机指纹校验、一键初始化远程桌面、远程资源监控、SFTP、灵活缩放与画质控制、剪贴板同步、全分辨率截图、WebM / asciicast 会话录制、命令面板与主题系统。
+Lumina VNC 是一款基于 **Electron + React + noVNC + Guacamole/FreeRDP + IronRDP + xterm.js** 的现代远程连接客户端，支持 VNC、RDP（Windows 远程桌面）与 SSH（交互式终端）。它把命令行工具的强大能力装进一个精致、顺手的桌面应用：多标签会话、X509Plain/TLS、SSH 终端、跳板机、主机指纹校验、一键初始化远程桌面、远程资源监控、SFTP、灵活缩放与画质控制、剪贴板同步、全分辨率截图、WebM / asciicast 会话录制、命令面板与主题系统。
 
 ![Lumina VNC 工作台](docs/screenshots/home.png)
 
@@ -42,7 +42,7 @@ Lumina VNC 是一款基于 **Electron + React + noVNC + Guacamole/FreeRDP + xter
 - **连接管理**：保存连接、分组、标签、收藏、备注、自定义配色、搜索筛选；支持 JSON 配置导入导出（不包含密码）。
 - **多标签会话**：同时连接多台主机，后台标签保持连接；支持断线自动重连（次数可配置）与手动重连。
 - **完整 VNC 协议能力**：基于 noVNC 1.7，支持 Raw、CopyRect、RRE、Hextile、Zlib、Tight、TightPNG、ZRLE、JPEG 等编码，以及 DesktopSize / ExtendedDesktopSize、本地光标、QEMU 扩展键、XVP、Extended Clipboard 等扩展。
-- **RDP（Windows 远程桌面）**：支持连接 Windows 7/10/11/Server 的远程桌面，支持 NLA / TLS / RDP 安全层与自签证书，内置 Guacamole + FreeRDP 引擎在应用内渲染，复用多标签、缩放、剪贴板、截图与录制能力。
+- **RDP（Windows 远程桌面）**：支持连接 Windows 7/10/11/Server 的远程桌面，Linux 版内置 Guacamole + FreeRDP 引擎，Windows 版内置 agent-rdp（IronRDP）引擎，均可在应用内直接渲染，支持多标签、缩放、鼠标键盘、剪贴板、特殊按键、截图与录制。
 - **SSH 终端**：支持密码、私钥（含口令）、ssh-agent 与 keyboard-interactive 认证；首次连接确认 SSH 主机指纹并保存到本地 `known_hosts`，指纹变更时明确警告；支持单跳跳板机（ProxyJump）、多标签、断线重连与终端尺寸自适应。
 - **终端工具栏**：xterm.js 交互式终端，支持 256 色/真彩色、CJK 宽字符、终端搜索、复制粘贴、字号缩放、清屏、滚动缓冲设置、终端输出导出与 asciinema `.cast` 录制。
 - **多会话同步输入**：开启“同步输入”后，键盘输入会广播到所有已连接的 SSH 终端标签，便于批量执行命令。
@@ -125,7 +125,7 @@ Lumina VNC 是一款基于 **Electron + React + noVNC + Guacamole/FreeRDP + xter
 | 样式体系 | 原生 CSS 设计变量 | 深色/浅色/跟随系统、5 种强调色，无 UI 组件库依赖 |
 | 图标与字体 | lucide-react、Inter、JetBrains Mono | 矢量图标与本地打包字体 |
 | VNC 协议 | noVNC 1.7（`@novnc/novnc`） | RFB 协议协商、画面渲染、键鼠与剪贴板 |
-| RDP 协议 | Apache Guacamole 1.3 (`guacd`) + FreeRDP 2 + `guacamole-common-js` | 通过本地代理在应用内渲染 Windows 远程桌面 |
+| RDP 协议 | Linux：Apache Guacamole 1.3 (`guacd`) + FreeRDP 2 + `guacamole-common-js`；Windows：agent-rdp（IronRDP） | 通过本地代理/WebSocket 在应用内渲染 Windows 远程桌面 |
 | SSH 终端 | `ssh2` + `@xterm/xterm` + Fit/Search/WebLinks addons | 主进程 PTY 通道、跳板机转发、主机指纹校验与终端渲染 |
 | 本地代理 | Node.js `net` / `tls` / `crypto` / `stream` + `ws` | `127.0.0.1` 随机端口 WebSocket 代理与流量统计 |
 | X509Plain | 自研 VeNCrypt 桥接 | 协商、SNI、CA 证书链校验、TLS 卸载与认证中转 |
@@ -215,8 +215,8 @@ npm run dist:dir          # 生成 release/linux-unpacked
 ### 构建 Debian 安装包
 
 ```bash
-npm run dist:deb          # 生成 release/Lumina-VNC-1.2.0-amd64.deb
-sudo dpkg -i release/Lumina-VNC-1.2.0-amd64.deb
+npm run dist:deb          # 生成 release/Lumina-VNC-1.2.1-amd64.deb
+sudo dpkg -i release/Lumina-VNC-1.2.1-amd64.deb
 ```
 
 Debian/Ubuntu 系也可直接从 GitHub Releases 下载 `.deb` 安装包。
@@ -233,19 +233,19 @@ Debian/Ubuntu 系也可直接从 GitHub Releases 下载 `.deb` 安装包。
 ./scripts/uninstall-local.sh
 ```
 
-> 打包便携版 AppImage：`npm run dist`，产物位于 `release/Lumina-VNC-1.2.0-x86_64.AppImage`；Debian 安装包使用 `npm run dist:deb`（需要网络下载 electron-builder 的打包工具）。
+> 打包便携版 AppImage：`npm run dist`，产物位于 `release/Lumina-VNC-1.2.1-x86_64.AppImage`；Debian 安装包使用 `npm run dist:deb`（需要网络下载 electron-builder 的打包工具）。
 
 ### 构建 Windows 安装包
 
 在 Linux 上可直接交叉构建 Windows x64 NSIS 安装器：
 
 ```bash
-npm run dist:win          # 生成 release/Lumina-VNC-Setup-1.2.0-x64.exe
+npm run dist:win          # 生成 release/Lumina-VNC-Setup-1.2.1-x64.exe
 ```
 
 安装器支持自选安装目录、桌面快捷方式与开始菜单快捷方式，未配置代码签名证书时 Windows 可能显示 SmartScreen 提示。
 
-> Windows 版内置 VNC、SSH 终端、SFTP 与远程资源监控；由于 Apache Guacamole `guacd` / FreeRDP 运行时仅随 Linux 版打包，Windows 版暂不支持 RDP 会话（选择 RDP 会给出明确提示）。
+Windows 版内置 VNC、RDP、SSH 终端、SFTP 与远程资源监控。RDP 使用随应用打包的 agent-rdp（IronRDP）原生引擎，通过本机 WebSocket 传输 JPEG 画面、鼠标键盘与剪贴板，无需额外安装 FreeRDP 或 guacd。
 
 ## 快速上手
 
@@ -474,7 +474,8 @@ A：通过“设置 → 数据与安全 → 导出配置”导出连接与设置
 - 远程资源监控目前面向 Linux 远端（读取 `/proc/stat`、`/proc/meminfo`、`df` 和 `/proc/loadavg`），需要连接具备可用的 SSH 访问；磁盘统计针对根分区 `/`。
 - 快速连接（未保存为连接）和演示桌面不会采集远程资源；保存连接后可在编辑器中配置独立 SSH 监控，或直接启用 SSH 隧道自动复用其配置。
 - SFTP 依赖连接的 SSH 访问配置，快速连接与演示桌面不会启用 SFTP；SFTP 上传同名文件会覆盖远端文件，暂不支持远端删除/重命名/权限调整，也不支持断点续传。
-- RDP 当前通过 guacd/FreeRDP 2 提供画面、键鼠与剪贴板，暂不支持音频播放、磁盘重定向（文件拖放）与打印机重定向；RDP 会话不支持 SFTP 与远程 Linux 资源监控。Windows 安装包暂未内置 Guacamole/FreeRDP 运行时，RDP 会话目前仅在 Linux 版可用。
+- RDP 当前提供画面、键鼠与剪贴板，暂不支持音频播放、磁盘重定向（文件拖放）与打印机重定向；RDP 会话不支持 SFTP 与远程 Linux 资源监控。
+- Windows 版 RDP 使用 agent-rdp（IronRDP）引擎，画面采用 JPEG 流传输，暂不支持动态修改远程分辨率（“适应窗口”使用本机缩放），安全模式与忽略证书选项由引擎自动协商，暂不单独生效；Linux 版 RDP 仍使用 Guacamole/FreeRDP 引擎并支持远程自适应分辨率。
 - RDP 引擎随应用打包，但仍依赖系统基础图形库（如 libcairo2、libjpeg、libpng、libssl 等）；Debian/Ubuntu 桌面环境通常已内置。
 
 ## 开发与测试
@@ -487,10 +488,11 @@ npm run test:reconnect     # 断线自动重连、SSH 错误提示（7 项）
 npm run test:x509          # 本地模拟 X509Plain 服务器：SNI/CA/认证失败重试/探测（15 项）
 npm run test:monitor       # 模拟 SSH 服务器：远程资源监控采集、自适应轮询与面板显示（9 项）
 npm run test:rdp           # RDP 连接表单、凭据保存、错误提示与连接流程（6 项）
+npm run test:rdp-agent     # Windows 版 agent-rdp RDP 引擎：画面、输入、剪贴板、特殊按键与错误提示（8 项）
 npm run test:ssh           # SSH 终端：指纹确认、xterm 交互、重连、SFTP、广播输入、跳板机（14 项）
 npm run test:provision     # 一键初始化远程桌面端到端测试（需要可 SSH 登录的测试目标）
 npm run test:packaged      # 已安装的打包版本冒烟测试（3 项，需先 install-local.sh）
-npm test                   # 前七项串行执行（共 109 项）
+npm test                   # 前八项串行执行（共 117 项）
 npm run mock-vnc -- --port 5901 --auth vnc --fail-first
 ```
 
@@ -506,6 +508,7 @@ npm run mock-vnc -- --port 5901 --auth vnc --fail-first
 - `scripts/mock-x509-server.cjs` 在内存中生成自签 ECDSA 证书（`CA:FALSE`，SAN `consoleser/localhost`），要求 SNI=`localhost`，完整模拟 VeNCrypt 协商、TLS 升级、Plain 认证与拒绝错误密码，可用于离线验证 X509Plain 桥接。
 - `scripts/e2e-monitor.cjs` 使用 `ssh2` Server 模拟 SSH 监控目标，验证资源采集、加密存储、面板层级与折叠状态。
 - `scripts/e2e-ssh.cjs` 使用两个 `ssh2` Server 模拟目标主机与跳板机，验证主机指纹确认与持久化、xterm 输入输出、PTY resize、断线重连、SFTP 入口、多会话广播输入与跳板机转发。
+- `scripts/mock-agent-rdp.cjs` 与 `scripts/e2e-rdp-agent.cjs` 在 Linux 上模拟 Windows 版 agent-rdp 的 JSON/WebSocket 流协议，验证画面渲染、鼠标键盘、剪贴板同步、特殊按键与连接失败提示。
 
 ## 项目结构
 
@@ -523,7 +526,8 @@ lumina-vnc/
 │   ├── sftp.cjs               # SSH SFTP 文件浏览、上传与递归下载
 │   ├── ssh-terminal.cjs       # SSH 交互式终端：PTY、跳板机、主机指纹校验、广播输入
 │   ├── ssh-connect.cjs        # SFTP/监控共用的 SSH 连接与跳板机转发辅助
-│   ├── rdp.cjs                # RDP 引擎管理：guacd 启动、Guacamole 握手与本地 WebSocket 代理
+│   ├── rdp.cjs                # Linux RDP 引擎管理：guacd 启动、Guacamole 握手与本地 WebSocket 代理
+│   ├── rdp-agent.cjs          # Windows RDP 引擎管理：agent-rdp（IronRDP）进程与 WebSocket 流
 │   ├── provision.cjs          # 一键初始化：远程检测、安装 TigerVNC 与桌面、systemd、保存连接
 │   ├── diagnostics.cjs        # VNC 握手指南/延迟/X509Plain TLS 探测
 │   ├── demo-server.cjs        # 内置演示服务 + 测试模拟 RFB 服务
@@ -531,11 +535,12 @@ lumina-vnc/
 ├── src/
 │   ├── App.tsx                # 应用状态、标签页、快捷键、命令面板
 │   ├── components/            # 侧栏、SFTP 面板、SSH 终端 TerminalPane、工作台、会话、弹窗、初始化向导、Toast 等
-│   ├── lib/                   # 地址解析、格式化、VNC 按键
+│   ├── lib/                   # 地址解析、格式化、VNC 按键、agent RDP 画布/输入控制器
 │   ├── styles/                # 设计变量与各模块样式（含 sftp.css）
 │   └── types.ts
 ├── scripts/                   # 构建资源、测试、安装/卸载、模拟服务
-├── vendor/guacd/              # 内置 RDP 引擎（guacd + FreeRDP 2 + 依赖库与许可证）
+├── vendor/guacd/              # Linux 内置 RDP 引擎（guacd + FreeRDP 2 + 依赖库与许可证）
+├── vendor/agent-rdp/          # Windows 内置 RDP 引擎（agent-rdp.exe + IronRDP 许可）
 ├── docs/screenshots/          # README 截图
 ├── build/icon.png             # 应用图标
 ├── LICENSE                    # MIT 许可证

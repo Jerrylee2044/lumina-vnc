@@ -50,6 +50,18 @@ RDP (Windows Remote Desktop) sessions:
 License and copyright texts from the Debian packages are included in
 `vendor/guacd/licenses/`.
 
+## Bundled Windows RDP engine (agent-rdp / IronRDP)
+
+For Windows builds, Lumina VNC bundles the `agent-rdp` native runtime
+(`vendor/agent-rdp/win32-x64`) to provide RDP sessions through IronRDP:
+
+| Component | License | Upstream |
+| --- | --- | --- |
+| agent-rdp | MIT OR Apache-2.0 | https://github.com/thisnick/agent-rdp |
+| IronRDP | MIT OR Apache-2.0 | https://github.com/Devolutions/IronRDP |
+
+License texts are included in `vendor/agent-rdp/licenses/`.
+
 ## Development and build dependencies (not redistributed in the app)
 
 | Component | License | Upstream |
