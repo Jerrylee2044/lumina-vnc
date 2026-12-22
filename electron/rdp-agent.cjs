@@ -87,12 +87,29 @@ function runAgentCommand(binary, args, { timeoutMs = 12000, stdin } = {}) {
     let stdout = '';
     let stderr = '';
     let settled = false;
+    let exitGraceTimer = null;
     const child = spawn(binary, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const releaseStreams = () => {
+      try {
+        child.stdin?.end?.();
+      } catch {}
+      try {
+        child.stdout?.destroy();
+      } catch {}
+      try {
+        child.stderr?.destroy();
+      } catch {}
+      try {
+        child.unref?.();
+      } catch {}
+    };
     const finish = (result) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (exitGraceTimer) clearTimeout(exitGraceTimer);
       resolve(result);
+      releaseStreams();
     };
     const timer = setTimeout(() => {
       try {
@@ -108,6 +125,15 @@ function runAgentCommand(binary, args, { timeoutMs = 12000, stdin } = {}) {
     });
     child.once('error', (err) => {
       finish({ ok: false, stdout, stderr, code: -1, error: err });
+    });
+    // On Windows the CLI starts a detached daemon that may inherit the stdout/stderr
+    // pipe handles, so 'close' can stay pending for the lifetime of the RDP session.
+    // 'exit' fires as soon as the CLI itself ends; give buffered output a brief drain.
+    child.once('exit', (code) => {
+      if (settled) return;
+      exitGraceTimer = setTimeout(() => {
+        finish({ ok: code === 0, stdout, stderr, code });
+      }, 150);
     });
     child.once('close', (code) => {
       finish({ ok: code === 0, stdout, stderr, code });

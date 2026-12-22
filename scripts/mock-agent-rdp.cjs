@@ -85,9 +85,11 @@ if (!streamPort) {
   console.log(JSON.stringify({ success: false, error: { code: 'invalid_request', message: 'stream port required' } }));
   process.exit(1);
 }
+// Inherit stdout/stderr so the long-lived server keeps the parent's pipes open,
+// mirroring the Windows agent-rdp daemon handle inheritance behaviour.
 const child = spawn(process.execPath, [__filename, '--serve', '--stream-port', String(streamPort), '--width', String(args.width || 1280), '--height', String(args.height || 800)], {
   detached: true,
-  stdio: 'ignore',
+  stdio: ['ignore', 1, 2],
   env: process.env,
 });
 child.unref();
