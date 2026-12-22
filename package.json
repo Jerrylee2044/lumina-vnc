@@ -1,7 +1,7 @@
 {
   "name": "lumina-vnc",
   "productName": "Lumina VNC",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "Lumina — 一体化远程连接、终端与 AI 会话 Agent（VNC / RDP / SSH / SFTP）",
   "main": "electron/main.cjs",
   "author": "Lumina",
@@ -20,7 +20,7 @@
     "test:x509": "node scripts/e2e-x509.cjs",
     "test:provision": "node scripts/e2e-provision.cjs",
     "test:packaged": "node scripts/e2e-packaged.cjs",
-    "test": "npm run test:demo && npm run test:full && npm run test:reconnect && npm run test:x509 && npm run test:monitor && npm run test:rdp && npm run test:rdp-agent && npm run test:ssh && npm run test:agent-core && npm run test:agent-ssh && npm run test:agent",
+    "test": "npm run test:demo && npm run test:full && npm run test:reconnect && npm run test:x509 && npm run test:monitor && npm run test:rdp && npm run test:rdp-agent && npm run test:ssh && npm run test:agent-core && npm run test:agent-ssh && npm run test:agent && npm run test:agent-console",
     "dist:dir": "npm run build && electron-builder --linux dir",
     "dist": "npm run build && electron-builder --linux AppImage",
     "test:monitor": "node scripts/e2e-monitor.cjs",
@@ -31,7 +31,8 @@
     "test:rdp-agent": "node scripts/e2e-rdp-agent.cjs",
     "test:agent-core": "node scripts/test-agent-core.cjs",
     "test:agent-ssh": "node scripts/test-agent-ssh.cjs",
-    "test:agent": "node scripts/e2e-agent.cjs"
+    "test:agent": "node scripts/e2e-agent.cjs",
+    "test:agent-console": "node scripts/e2e-agent-ssh.cjs"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",

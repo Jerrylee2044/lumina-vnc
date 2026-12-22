@@ -228,9 +228,10 @@ function normalizeResult(name, result) {
 }
 
 class ToolRouter {
-  constructor({ gui, sshProvider, terminalProvider, emit, localRoots, settings } = {}) {
+  constructor({ gui, sshProvider, shellProvider, terminalProvider, emit, localRoots, settings } = {}) {
     this.gui = gui || null;
     this.sshProvider = sshProvider || null;
+    this.shellProvider = shellProvider || null;
     this.terminalProvider = terminalProvider || null;
     this.emit = typeof emit === 'function' ? emit : () => {};
     this.localRoots = localRoots || null;
@@ -244,14 +245,36 @@ class ToolRouter {
     return adapter;
   }
 
+  async _shell() {
+    if (!this.shellProvider) return null;
+    try {
+      const shell = await this.shellProvider();
+      if (!shell) return null;
+      if (typeof shell.hasSession === 'function' && !shell.hasSession()) return null;
+      return shell;
+    } catch {
+      return null;
+    }
+  }
+
   async execute(name, args, { signal } = {}) {
     const a = args && typeof args === 'object' ? args : {};
     try {
       switch (name) {
         case 'ssh_exec': {
-          const adapter = await this._ssh();
+          const command = String(a.command || '');
           const timeoutMs = Math.min(120000, Math.max(1000, Number.parseInt(a.timeout_ms, 10) || 20000));
-          const res = await adapter.exec(String(a.command || ''), { timeoutMs, signal });
+          let res = null;
+          const shell = await this._shell();
+          if (shell) {
+            res = await shell.exec(command, { timeoutMs, signal });
+            if (res && res.terminalUnavailable) res = null;
+          }
+          if (!res) {
+            const adapter = await this._ssh();
+            res = await adapter.exec(command, { timeoutMs, signal });
+            res = { ...res, executedIn: 'exec' };
+          }
           const stdout = truncateText(res.stdout, 12000);
           const stderr = truncateText(res.stderr, 6000);
           return normalizeResult(name, {
@@ -261,16 +284,37 @@ class ToolRouter {
             stderr: stderr.text,
             truncated: Boolean(res.truncated || stdout.truncated || stderr.truncated),
             durationMs: res.durationMs,
+            executedIn: res.executedIn || 'exec',
             error: res.success ? '' : res.error || res.stderr || '命令执行失败',
           });
         }
         case 'ssh_system_status': {
-          const adapter = await this._ssh();
-          return normalizeResult(name, await adapter.systemStatus({ signal }));
+          let res = null;
+          const shell = await this._shell();
+          if (shell) {
+            res = await shell.systemStatus({ signal });
+            if (res && res.terminalUnavailable) res = null;
+          }
+          if (!res) {
+            const adapter = await this._ssh();
+            res = await adapter.systemStatus({ signal });
+            res = { ...res, executedIn: 'exec' };
+          }
+          return normalizeResult(name, res);
         }
         case 'ssh_list_processes': {
-          const adapter = await this._ssh();
-          return normalizeResult(name, await adapter.listProcesses({ limit: a.limit, signal }));
+          let res = null;
+          const shell = await this._shell();
+          if (shell) {
+            res = await shell.listProcesses({ limit: a.limit, signal });
+            if (res && res.terminalUnavailable) res = null;
+          }
+          if (!res) {
+            const adapter = await this._ssh();
+            res = await adapter.listProcesses({ limit: a.limit, signal });
+            res = { ...res, executedIn: 'exec' };
+          }
+          return normalizeResult(name, res);
         }
         case 'observe_terminal': {
           if (this.terminalProvider) {

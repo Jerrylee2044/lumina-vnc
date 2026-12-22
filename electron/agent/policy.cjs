@@ -10,6 +10,7 @@ const READ_ONLY_COMMANDS = new Set([
   'getent', 'host', 'dig', 'nslookup', 'ping', 'printenv', 'env', 'type', 'test', 'basename', 'dirname',
   'realpath', 'readlink', 'md5sum', 'sha1sum', 'sha256sum', 'true', 'false', 'sleep', 'find', 'tree',
   'systemctl', 'journalctl', 'git', 'docker', 'kubectl', 'ss', 'netstat', 'ip', 'lsof', 'findmnt', 'blkid',
+  'top', 'sed', 'vmstat', 'mpstat', 'pidstat', 'timedatectl',
 ]);
 
 const HIGH_RISK_PATTERNS = [
@@ -165,6 +166,12 @@ function isReadOnlyCommand(command) {
       if (!['get', 'describe', 'logs', 'version', 'api-resources'].includes(sub)) return false;
     }
     if (bin === 'journalctl' && /--vacuum|--rotate|--flush/.test(segment)) return false;
+    if (bin === 'top' && !tokens.some((t) => /^-b/.test(t) || t === '--batch')) return false;
+    if (bin === 'sed') {
+      if (tokens.some((t) => t === '-i' || t.startsWith('-i') || t.startsWith('--in-place'))) return false;
+      if (!tokens.some((t) => t === '-n' || /^-n/.test(t))) return false;
+      if (/\bw\s+\S/.test(segment) || /(^|;)\s*e(\s|$)/.test(segment)) return false;
+    }
   }
   return true;
 }

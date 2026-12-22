@@ -22,6 +22,7 @@ interface AgentPanelProps {
   session: Session;
   settings: Settings;
   active: boolean;
+  termId?: string | null;
   onNotify: (message: string, kind?: 'info' | 'success' | 'error', duration?: number) => void;
   onOpenSettings?: () => void;
   onClose?: () => void;
@@ -37,6 +38,7 @@ interface AgentStepView {
   risk?: string;
   error?: string;
   durationMs?: number;
+  executedIn?: string;
 }
 
 interface AgentLogView {
@@ -83,6 +85,7 @@ export function AgentPanel({
   session,
   settings,
   active,
+  termId,
   onNotify,
   onOpenSettings,
   onClose,
@@ -188,6 +191,7 @@ export function AgentPanel({
               risk: event.risk,
               error: event.error || '',
               durationMs: event.durationMs,
+              executedIn: event.executedIn || '',
             };
             if (found >= 0) next[found] = { ...next[found], ...entry };
             else next.push(entry);
@@ -260,6 +264,7 @@ export function AgentPanel({
           connectionId: session.connectionId,
           protocol: session.protocol,
           task: trimmed,
+          termId: termId || undefined,
           session: {
             name: session.name,
             host: session.isDemo ? 'demo.lumina' : session.host,
@@ -278,7 +283,7 @@ export function AgentPanel({
         setBusySubmit(false);
       }
     },
-    [connected, onNotify, session]
+    [connected, onNotify, session, termId]
   );
 
   const handleSubmit = (event: FormEvent) => {
@@ -430,6 +435,7 @@ export function AgentPanel({
                   <strong>{item.title}</strong>
                   <span>
                     <code>{item.tool}</code>
+                    {item.executedIn === 'terminal' ? ' · 控制台' : ''}
                     {item.risk ? ` · ${RISK_LABEL[item.risk] || item.risk}` : ''}
                     {item.durationMs != null ? ` · ${item.durationMs} ms` : ''}
                   </span>

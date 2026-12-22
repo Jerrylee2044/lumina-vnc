@@ -1,6 +1,8 @@
 const crypto = require('crypto');
 const { Server, Client } = require('ssh2');
 const { SshAgentAdapter } = require('../electron/agent/ssh-adapter.cjs');
+const { SshTerminalManager } = require('../electron/ssh-terminal.cjs');
+const { TerminalShellExecutor } = require('../electron/agent/terminal-adapter.cjs');
 
 const results = [];
 const check = (name, cond, extra = '') => {
@@ -15,6 +17,8 @@ const check = (name, cond, extra = '') => {
     publicKeyEncoding: { type: 'spki', format: 'pem' },
   });
   const commands = [];
+  const shellLines = [];
+  let shellCtrlC = 0;
   const server = new Server({ hostKeys: [privateKey] }, (client) => {
     client.on('authentication', (ctx) => {
       if (ctx.method === 'password' && ctx.username === 'tester' && ctx.password === 'secret-pass') ctx.accept();
@@ -23,6 +27,64 @@ const check = (name, cond, extra = '') => {
     client.on('ready', () => {
       client.on('session', (accept) => {
         const session = accept();
+        session.on('pty', (accept) => accept && accept());
+        session.on('window-change', (accept) => accept && accept());
+        session.on('shell', (accept) => {
+          const stream = accept();
+          let lineBuffer = '';
+          stream.write('mock-shell$ ');
+          stream.on('data', (chunk) => {
+            const text = chunk.toString('utf8');
+            for (const ch of text) {
+              if (ch === '\u0003') {
+                shellCtrlC += 1;
+                lineBuffer = '';
+                stream.write('^C\r\nmock-shell$ ');
+                continue;
+              }
+              if (ch === '\r' || ch === '\n') {
+                if (!lineBuffer) continue;
+                const line = lineBuffer;
+                lineBuffer = '';
+                shellLines.push(line);
+                stream.write(`${line}\r\n`);
+                const tokenMatch = line.match(/__lumina_t_([0-9a-f]+)=/);
+                if (!tokenMatch) {
+                  stream.write('mock-shell$ ');
+                  continue;
+                }
+                const token = tokenMatch[1];
+                const cmdMatch = line.match(/LC_ALL=C sh -c '(.*?)'; __lumina_rc=/);
+                const command = cmdMatch ? cmdMatch[1] : '';
+                if (command.includes('hang')) {
+                  // Wait for Ctrl+C from timeout/cancel path.
+                  continue;
+                }
+                let output = '';
+                if (command.includes('HOSTNAME=')) {
+                  output = [
+                    'HOSTNAME=mock-console-host',
+                    'OS=Mock Console Linux',
+                    'KERNEL=6.1.0-console',
+                    'UPTIME=up 3 hours',
+                    'LOAD=0.15 0.30 0.45',
+                    'MEM=3000 1500',
+                    'DISK=5000 1000',
+                    'NPROC=8',
+                  ].join('\n');
+                } else if (command.includes('ps -eo')) {
+                  output = 'PID PPID USER %CPU %MEM STAT COMM AND ARGS\n' + '330 1 root 9.5 1.2 S nginx nginx: master\n';
+                } else {
+                  output = `mock-console-output:${command}`;
+                }
+                stream.write(`\r\n__LUMINA_AGENT_START_${token}__\r\n${output.replace(/\n/g, '\r\n')}\r\n__LUMINA_AGENT_END_${token}__:0\r\nmock-shell$ `);
+                continue;
+              }
+              lineBuffer += ch;
+            }
+          });
+          stream.on('close', () => {});
+        });
         session.on('exec', (acceptExec, _reject, info) => {
           const stream = acceptExec();
           const command = String((info && info.command) || '');
@@ -114,6 +176,71 @@ const check = (name, cond, extra = '') => {
   try {
     client.end();
   } catch {}
+
+  /* ---------------- Visible interactive console execution ---------------- */
+  const known = new Map();
+  const testStore = {
+    getKnownHost(host, p) {
+      return known.get(`${host}:${p}`) || null;
+    },
+    setKnownHost(host, p, info) {
+      const rec = { host, port: p, ...info };
+      known.set(`${host}:${p}`, rec);
+      return rec;
+    },
+  };
+  const terminalData = [];
+  const termManager = new SshTerminalManager((channel, payload) => {
+    if (channel === 'sshterm:data') terminalData.push(payload.data);
+  }, testStore);
+  const termConfig = {
+    connectionId: 'conn-console',
+    host: '127.0.0.1',
+    port,
+    username: 'tester',
+    password: 'secret-pass',
+    authMode: 'password',
+    term: 'xterm-256color',
+    jump: null,
+  };
+  const firstOpen = await termManager.open(termConfig, { cols: 80, rows: 24 });
+  if (!firstOpen.ok && firstOpen.hostKey) {
+    testStore.setKnownHost('127.0.0.1', port, firstOpen.hostKey);
+  } else if (!firstOpen.ok) {
+    throw new Error(`terminal mock open failed: ${firstOpen.message || firstOpen.code}`);
+  }
+  const opened = await termManager.open(termConfig, { cols: 80, rows: 24 });
+  check('SSH terminal manager opens interactive shell for Agent console execution', opened.ok && Boolean(opened.termId), JSON.stringify({ ok: opened.ok, code: opened.code }));
+
+  const termId = opened.termId;
+  const consoleRes = await termManager.execInTerminal(termId, 'df -h', { timeoutMs: 3000 });
+  const consoleVisible = terminalData.join('');
+  check('Agent command executes in the visible interactive console and returns structured output', consoleRes.success && consoleRes.exitCode === 0 && consoleRes.stdout.includes('mock-console-output:df -h') && consoleRes.executedIn === 'terminal', JSON.stringify({ exit: consoleRes.exitCode, out: consoleRes.stdout }));
+  check('console stream emits the typed command and its live output to the terminal renderer', consoleVisible.includes('LC_ALL=C sh -c \'df -h\'') && consoleVisible.includes('__LUMINA_AGENT_START_') && consoleVisible.includes('mock-console-output:df -h') && consoleVisible.includes('__LUMINA_AGENT_END_'), consoleVisible.slice(-160));
+
+  const shellExec = new TerminalShellExecutor(termManager, { termId, connectionId: 'conn-console' });
+  check('terminal shell executor reports active console session', shellExec.hasSession() === true, 'session');
+  const statusViaConsole = await shellExec.systemStatus();
+  const procsViaConsole = await shellExec.listProcesses({ limit: 5 });
+  check('SSH system status and process diagnostics run through the visible console', statusViaConsole.success && statusViaConsole.hostname === 'mock-console-host' && statusViaConsole.memory && statusViaConsole.memory.percent === 50 && statusViaConsole.executedIn === 'terminal' && procsViaConsole.success && procsViaConsole.processes.length === 1 && procsViaConsole.processes[0].name === 'nginx' && procsViaConsole.executedIn === 'terminal', JSON.stringify({ host: statusViaConsole.hostname, procs: procsViaConsole.processes && procsViaConsole.processes.length }));
+
+  const beforeCtrlC = shellCtrlC;
+  const terminalTimeout = await termManager.execInTerminal(termId, 'hang-command', { timeoutMs: 150 });
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  check('console command timeout interrupts the terminal command and reports clear error', terminalTimeout.success === false && terminalTimeout.timedOut === true && terminalTimeout.error.includes('超时') && shellCtrlC > beforeCtrlC, JSON.stringify({ ok: terminalTimeout.success, timedOut: terminalTimeout.timedOut, ctrlC: shellCtrlC - beforeCtrlC }));
+
+  const { ToolRouter } = require('../electron/agent/tools.cjs');
+  const router = new ToolRouter({
+    shellProvider: async () => shellExec,
+    sshProvider: async () => {
+      throw new Error('should not fall back to hidden exec when console session is available');
+    },
+    localRoots: [process.cwd()],
+  });
+  const execViaRouter = await router.execute('ssh_exec', { command: 'echo from-console' });
+  check('ToolRouter prefers the visible SSH console over hidden exec channel', execViaRouter.success && execViaRouter.executedIn === 'terminal' && String(execViaRouter.stdout).includes('mock-console-output:echo from-console'), JSON.stringify({ ok: execViaRouter.success, executedIn: execViaRouter.executedIn }));
+
+  termManager.closeAll();
   await new Promise((resolve) => server.close(resolve));
   const failed = results.filter((r) => !r.ok);
   console.log(`\n${results.length - failed.length}/${results.length} checks passed`);

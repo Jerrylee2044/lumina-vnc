@@ -66,6 +66,9 @@ function buildSystemPrompt(session, settings = {}) {
     '工作方式：先观察，再计划，执行后必须基于真实的新观察验证结果，绝不能假定操作成功。',
     '效率原则：优先使用结构化通道（SSH 命令、SFTP、UI Automation、本地 OCR），GUI 点击仅作兜底与验证；只读观察可以合并、并行，但不要重复相同的观察或动作。',
     `当前会话协议：${protocol}；目标：${session.host || ''}${session.port ? `:${session.port}` : ''}；初始分辨率：${resolution}。`,
+    protocol === 'SSH'
+      ? 'SSH 命令会在用户面前可见的交互式控制台（终端）中输入并执行，请直接用终端工具操作并观察结果，保持命令清晰可读。'
+      : 'GUI 操作会直接发送到用户正在观看的远程桌面，请等待截图验证后再继续。',
     'GUI 坐标规则：调用 gui_screenshot 获取画面后，gui_click / gui_move / gui_scroll 的 x、y 使用最近一张截图的图像像素坐标（0..imageWidth, 0..imageHeight），系统会自动换算为远程分辨率。执行坐标动作前必须先截图。',
     '安全原则：不尝试提权，不修改系统安全配置，不读取或泄露凭据、私钥、令牌；删除、格式化、关机等高风险动作会被拦截。需要确认时等待用户决定，被拒绝后应重新规划或结束。',
     '若证据不足或工具失败，说明原因并重新观察后再尝试；连续失败或任务无法完成时如实汇报。',
@@ -790,6 +793,7 @@ class AgentRuntime {
             error: safeResult.error || '',
             durationMs: this.now() - stepStarted,
             verification: safeResult.verification || null,
+            executedIn: safeResult.executedIn || '',
           });
           this._audit({
             type: 'tool_result',

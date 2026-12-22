@@ -25,6 +25,45 @@ function normalizeRemote(input, cwd = '/') {
   return value || '/';
 }
 
+function buildStatusCommand() {
+  const script = [
+    'echo HOSTNAME=$(hostname 2>/dev/null)',
+    'echo OS="$( (grep -E \'^PRETTY_NAME=\' /etc/os-release 2>/dev/null | head -1 | cut -d= -f2-) 2>/dev/null)"',
+    'echo KERNEL=$(uname -r 2>/dev/null)',
+    'echo UPTIME="$(uptime -p 2>/dev/null || uptime 2>/dev/null)"',
+    'echo LOAD=$(cat /proc/loadavg 2>/dev/null | cut -d" " -f1-3)',
+    'echo MEM=$(grep -E "^(MemTotal|MemAvailable|MemFree):" /proc/meminfo 2>/dev/null | awk \'{printf "%s ", $2}\')',
+    'echo DISK=$(df -Pk / 2>/dev/null | awk \'NR==2{printf "%s %s", $2, $3}\')',
+    'echo NPROC=$(nproc 2>/dev/null)',
+  ].join('; ');
+  return `LC_ALL=C sh -c '${script.replace(/'/g, "'\\''")}'`;
+}
+
+function parseProcessOutput(stdout) {
+  const lines = String(stdout || '').split(/\r?\n/).filter(Boolean);
+  const processes = [];
+  for (const line of lines.slice(1)) {
+    const m = line.trim().match(/^(\d+)\s+(\d+)\s+(\S+)\s+([\d.]+)\s+([\d.]+)\s+(\S+)\s+(\S+)\s*(.*)$/);
+    if (!m) continue;
+    processes.push({
+      pid: Number(m[1]),
+      ppid: Number(m[2]),
+      user: m[3],
+      cpu: Number(m[4]),
+      mem: Number(m[5]),
+      state: m[6],
+      name: m[7],
+      command: m[8],
+    });
+  }
+  return processes;
+}
+
+function buildProcessListCommand(limit = 30) {
+  const n = Math.min(100, Math.max(1, Number.parseInt(limit, 10) || 30));
+  return `LC_ALL=C ps -eo pid,ppid,user,%cpu,%mem,stat,comm,args --sort=-%cpu 2>/dev/null | head -n ${n + 1}`;
+}
+
 function parseStatusOutput(text) {
   const lines = String(text || '').split(/\r?\n/);
   const out = {
@@ -206,45 +245,15 @@ class SshAgentAdapter {
   }
 
   async systemStatus({ signal } = {}) {
-    const script = [
-      'echo HOSTNAME=$(hostname 2>/dev/null)',
-      'echo OS="$( (grep -E \'^PRETTY_NAME=\' /etc/os-release 2>/dev/null | head -1 | cut -d= -f2-) 2>/dev/null)"',
-      'echo KERNEL=$(uname -r 2>/dev/null)',
-      'echo UPTIME="$(uptime -p 2>/dev/null || uptime 2>/dev/null)"',
-      'echo LOAD=$(cat /proc/loadavg 2>/dev/null | cut -d" " -f1-3)',
-      'echo MEM=$(grep -E "^(MemTotal|MemAvailable|MemFree):" /proc/meminfo 2>/dev/null | awk \'{printf "%s ", $2}\')',
-      'echo DISK=$(df -Pk / 2>/dev/null | awk \'NR==2{printf "%s %s", $2, $3}\')',
-      'echo NPROC=$(nproc 2>/dev/null)',
-    ].join('; ');
-    const res = await this.exec(`LC_ALL=C sh -c '${script.replace(/'/g, "'\\''")}'`, { timeoutMs: 10000, signal });
+    const res = await this.exec(buildStatusCommand(), { timeoutMs: 10000, signal });
     if (!res.success) return { success: false, error: res.error || res.stderr || '采集系统状态失败' };
     return { success: true, ...parseStatusOutput(res.stdout), raw: res.stdout.slice(0, 4000) };
   }
 
   async listProcesses({ limit = 30, signal } = {}) {
-    const n = Math.min(100, Math.max(1, Number.parseInt(limit, 10) || 30));
-    const res = await this.exec(
-      `LC_ALL=C ps -eo pid,ppid,user,%cpu,%mem,stat,comm,args --sort=-%cpu 2>/dev/null | head -n ${n + 1}`,
-      { timeoutMs: 10000, signal }
-    );
+    const res = await this.exec(buildProcessListCommand(limit), { timeoutMs: 10000, signal });
     if (!res.success) return { success: false, error: res.error || res.stderr || '读取进程列表失败' };
-    const lines = res.stdout.split(/\r?\n/).filter(Boolean);
-    const processes = [];
-    for (const line of lines.slice(1)) {
-      const m = line.trim().match(/^(\d+)\s+(\d+)\s+(\S+)\s+([\d.]+)\s+([\d.]+)\s+(\S+)\s+(\S+)\s*(.*)$/);
-      if (!m) continue;
-      processes.push({
-        pid: Number(m[1]),
-        ppid: Number(m[2]),
-        user: m[3],
-        cpu: Number(m[4]),
-        mem: Number(m[5]),
-        state: m[6],
-        name: m[7],
-        command: m[8],
-      });
-    }
-    return { success: true, processes, truncated: res.truncated };
+    return { success: true, processes: parseProcessOutput(res.stdout), truncated: res.truncated };
   }
 
   async list(pathInput, { signal } = {}) {
@@ -340,4 +349,4 @@ class SshAgentAdapter {
   }
 }
 
-module.exports = { SshAgentAdapter, parseStatusOutput, normalizeRemote, MAX_OUTPUT_BYTES };
+module.exports = { SshAgentAdapter, parseStatusOutput, parseProcessOutput, buildStatusCommand, buildProcessListCommand, normalizeRemote, MAX_OUTPUT_BYTES };

@@ -2658,6 +2658,7 @@ export function SessionWorkspace({
             session={session}
             settings={settings}
             active={active}
+            termId={sshTermId}
             onNotify={onNotify}
             onOpenSettings={onOpenSettings}
             onClose={() => setAgentOpen(false)}

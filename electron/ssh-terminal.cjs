@@ -303,6 +303,9 @@ class SshTerminalManager {
       cols,
       rows,
       recentOutput: '',
+      dataListeners: new Set(),
+      execCancelers: new Set(),
+      agentChain: Promise.resolve(),
       info: {
         host,
         port,
@@ -338,6 +341,12 @@ class SshTerminalManager {
       try {
         jumpClient?.end();
       } catch {}
+      for (const cancel of [...session.execCancelers]) {
+        try {
+          cancel('SSH 终端已关闭');
+        } catch {}
+      }
+      session.execCancelers.clear();
       this.emit('sshterm:closed', {
         termId: id,
         reason,
@@ -353,6 +362,11 @@ class SshTerminalManager {
       if (text) {
         session.recentOutput = (session.recentOutput + text).slice(-16000);
         this.emit('sshterm:data', { termId: id, data: text });
+        for (const listener of [...session.dataListeners]) {
+          try {
+            listener(text);
+          } catch {}
+        }
       }
     });
     stream.on('exit', (code) => {
@@ -434,6 +448,135 @@ class SshTerminalManager {
         session.finalize('app-quit', '应用退出');
       } catch {}
     }
+  }
+
+  findTermIdByConnection(connectionId) {
+    const id = String(connectionId || '');
+    if (!id) return null;
+    let found = null;
+    for (const session of this.sessions.values()) {
+      if (!session.closed && session.connectionId === id) found = session.id;
+    }
+    return found;
+  }
+
+  hasSession(termId) {
+    const session = this.sessions.get(String(termId || ''));
+    return Boolean(session && !session.closed);
+  }
+
+  _execInSession(session, command, { timeoutMs = 20000, signal } = {}) {
+    return new Promise((resolve) => {
+      if (session.closed) {
+        resolve({ success: false, error: 'SSH 终端已关闭' });
+        return;
+      }
+      if (!session.stream || session.stream.writable === false) {
+        resolve({ success: false, error: 'SSH 终端当前不可写入' });
+        return;
+      }
+      if (signal && signal.aborted) {
+        resolve({ success: false, error: '任务已取消', executedIn: 'terminal' });
+        return;
+      }
+      const started = Date.now();
+      const token = crypto.randomBytes(4).toString('hex');
+      const varName = `__lumina_t_${token}`;
+      const startMarker = `__LUMINA_AGENT_START_${token}__`;
+      const endMarker = `__LUMINA_AGENT_END_${token}__`;
+      const rawCommand = String(command || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+      const quoted = `'${rawCommand.replace(/'/g, `'\\''`)}'`;
+      const wrapped = `${varName}=${token}; printf '\\n__LUMINA_AGENT_START_%s__\\n' "$${varName}"; LC_ALL=C sh -c ${quoted}; __lumina_rc=$?; printf '\\n__LUMINA_AGENT_END_%s__:%d\\n' "$${varName}" "$__lumina_rc"` + '\n';
+      let buffer = '';
+      let settled = false;
+      let timer = null;
+      let onAbort = null;
+      const cleanup = () => {
+        if (timer) clearTimeout(timer);
+        if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+        session.dataListeners.delete(onData);
+        session.execCancelers.delete(cancel);
+      };
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve({ ...result, executedIn: 'terminal', durationMs: Date.now() - started });
+      };
+      const interrupt = () => {
+        try {
+          if (session.stream && session.stream.writable !== false) session.stream.write('\x03');
+        } catch {}
+      };
+      const cancel = (message) => {
+        interrupt();
+        finish({ success: false, exitCode: null, stdout: '', stderr: '', error: message || 'SSH 终端已关闭' });
+      };
+      const onData = (text) => {
+        if (settled) return;
+        buffer += text;
+        if (buffer.length > 2 * 1024 * 1024) {
+          cancel('控制台输出过大，已中止本次命令');
+          return;
+        }
+        const startIdx = buffer.indexOf(startMarker);
+        if (startIdx < 0) return;
+        const startLineEnd = buffer.indexOf('\n', startIdx);
+        if (startLineEnd < 0) return;
+        const contentStart = startLineEnd + 1;
+        const endIdx = buffer.indexOf(endMarker, contentStart);
+        if (endIdx < 0) return;
+        const endLineEnd = buffer.indexOf('\n', endIdx);
+        if (endLineEnd < 0) return;
+        const endLine = buffer.slice(endIdx, endLineEnd);
+        const codeMatch = endLine.match(new RegExp(`${endMarker}:(\\d+)`));
+        const exitCode = codeMatch ? Number(codeMatch[1]) : null;
+        let stdout = buffer.slice(contentStart, endIdx);
+        stdout = stdout.replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\n+$/, '');
+        finish({
+          success: exitCode === 0,
+          exitCode,
+          stdout,
+          stderr: '',
+          error: exitCode === 0 ? '' : exitCode == null ? '命令已结束但未捕获到退出码' : `命令退出码 ${exitCode}`,
+        });
+      };
+      timer = setTimeout(() => {
+        interrupt();
+        finish({ success: false, exitCode: null, stdout: '', stderr: '', timedOut: true, error: `控制台命令执行超时（${Math.max(1, Math.round(timeoutMs / 1000))} 秒）` });
+      }, Math.max(100, Number(timeoutMs) || 20000));
+      if (signal) {
+        onAbort = () => {
+          interrupt();
+          finish({ success: false, exitCode: null, stdout: '', stderr: '', error: '任务已取消' });
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+      session.dataListeners.add(onData);
+      session.execCancelers.add(cancel);
+      try {
+        session.stream.write(wrapped);
+      } catch (err) {
+        finish({ success: false, exitCode: null, stdout: '', stderr: '', error: err && err.message ? err.message : '无法写入 SSH 终端' });
+      }
+    });
+  }
+
+  execInTerminal(termId, command, options = {}) {
+    const session = this.sessions.get(String(termId || ''));
+    if (!session || session.closed) {
+      return Promise.resolve({ success: false, error: 'SSH 终端会话未就绪', terminalUnavailable: true, executedIn: 'terminal' });
+    }
+    if (session.agentChain && typeof session.agentChain.then === 'function') {
+      const run = () => this._execInSession(session, command, options);
+      const next = session.agentChain.then(run, run);
+      session.agentChain = next.then(
+        () => {},
+        () => {}
+      );
+      return next;
+    }
+    return this._execInSession(session, command, options);
   }
 
   getClientForConnection(connectionId) {

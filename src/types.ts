@@ -488,6 +488,7 @@ export interface LuminaApi {
       connectionId?: string | null;
       protocol: TransferProtocol;
       task: string;
+      termId?: string | null;
       safetyMode?: AgentSafetyMode;
       session?: { name?: string; host?: string; port?: number; width?: number; height?: number };
     }) => Promise<{ ok: boolean; taskId: string }>;

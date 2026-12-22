@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const { AgentRuntime, createModelClient } = require('./runtime.cjs');
 const { ToolRouter } = require('./tools.cjs');
 const { SshAgentAdapter } = require('./ssh-adapter.cjs');
+const { TerminalShellExecutor } = require('./terminal-adapter.cjs');
 const { RendererGuiBridge } = require('./gui-bridge.cjs');
 const { createAuditLogger } = require('./audit.cjs');
 const { defaultLocalRoots } = require('./policy.cjs');
@@ -148,10 +149,16 @@ class AgentManager {
       return this.sshTerminalManager.getRecentOutputByConnection(connectionId) || '';
     };
 
+    const termId = options.termId ? String(options.termId) : null;
+    const shellExecutor =
+      protocol === 'ssh' && this.sshTerminalManager
+        ? new TerminalShellExecutor(this.sshTerminalManager, { termId, connectionId })
+        : null;
     const tools = new ToolRouter({
       gui: guiAdapter,
       sshProvider: getSshAdapter,
-      terminalProvider: protocol === 'ssh' ? terminalProvider : terminalProvider,
+      shellProvider: async () => (shellExecutor && shellExecutor.hasSession() ? shellExecutor : null),
+      terminalProvider,
       localRoots,
       settings: agentConfig,
     });
