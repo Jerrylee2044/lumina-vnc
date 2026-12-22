@@ -4,6 +4,7 @@ import Guacamole from 'guacamole-common-js';
 import { Terminal as TerminalIcon } from 'lucide-react';
 import {
   Activity,
+  Bot,
   Camera,
   Check,
   ChevronDown,
@@ -53,6 +54,15 @@ import {
 } from '../lib/format';
 import { SPECIAL_KEY_ACTIONS, VNC_KEYS, sendChord } from '../lib/vncKeys';
 import { createAgentRdpController, type AgentRdpController } from '../lib/agentRdp';
+import {
+  buildChord,
+  captureCanvasFrame,
+  dispatchRemoteClick,
+  dispatchRemoteMouseMove,
+  dispatchRemoteWheel,
+  typeTextAsKeys,
+} from '../lib/agentUi';
+import { AgentPanel } from './AgentPanel';
 import { Modal } from './Modal';
 import { TerminalPane } from './TerminalPane';
 
@@ -75,6 +85,7 @@ interface SessionWorkspaceProps {
   onNotify: (message: string, kind?: 'info' | 'success' | 'error', duration?: number) => void;
   onSaveAsConnection?: (session: Session) => void;
   onConfigureMonitor?: (connectionId: string) => void;
+  onOpenSettings?: () => void;
   reconnectSignal?: number;
 }
 
@@ -309,6 +320,7 @@ export function SessionWorkspace({
   onNotify,
   onSaveAsConnection,
   onConfigureMonitor,
+  onOpenSettings,
   reconnectSignal = 0,
 }: SessionWorkspaceProps) {
   const latestRef = useLatest({
@@ -338,6 +350,8 @@ export function SessionWorkspace({
   const rdpHostRef = useRef<HTMLDivElement | null>(null);
   const rdpScaleRef = useRef<(() => void) | null>(null);
   const rdpAgentControllerRef = useRef<AgentRdpController | null>(null);
+  const rdpIdRef = useRef<string | null>(null);
+  const clipboardHistoryRef = useRef<string[]>([]);
   const sshTermIdRef = useRef<string | null>(null);
   const sshSizeRef = useRef({ cols: 120, rows: 32 });
   const proxyIdRef = useRef<string | null>(null);
@@ -376,6 +390,7 @@ export function SessionWorkspace({
   const [rxHistory, setRxHistory] = useState<number[]>([]);
   const [tlsInfo, setTlsInfo] = useState<TlsInfo | null>(null);
   const [panelOpen, setPanelOpen] = useState(() => typeof window === 'undefined' || window.innerWidth > 1180);
+  const [agentOpen, setAgentOpen] = useState(false);
   const [collapsedSections, setCollapsedSections] = useState<Record<PanelSectionId, boolean>>(loadCollapsedSections);
   const toggleSection = useCallback((id: PanelSectionId) => {
     setCollapsedSections((prev) => {
@@ -395,6 +410,7 @@ export function SessionWorkspace({
   const [recording, setRecording] = useState(false);
   const [documentVisible, setDocumentVisible] = useState(() => typeof document === 'undefined' || !document.hidden);
   const [clipboardHistory, setClipboardHistory] = useState<string[]>([]);
+  clipboardHistoryRef.current = clipboardHistory;
   const [fsUiVisible, setFsUiVisible] = useState(true);
   const fsTimerRef = useRef<number | null>(null);
   const authSeqRef = useRef(0);
@@ -943,6 +959,7 @@ export function SessionWorkspace({
         if (rdpClientRef.current === client) rdpClientRef.current = null;
         rdpId = null;
       }
+      rdpIdRef.current = null;
       if (rdpDisplayRef.current === display) rdpDisplayRef.current = null;
       if (rdpTunnelRef.current === tunnel) rdpTunnelRef.current = null;
       if (rdpHostRef.current === host) rdpHostRef.current = null;
@@ -959,12 +976,14 @@ export function SessionWorkspace({
           connectionId: s.connectionId,
           width: target.clientWidth || s.width || 1280,
           height: target.clientHeight || s.height || 800,
+          enableAutomation: Boolean(settingsRef.current.agentEnableUia),
         });
         if (cancelled) {
           window.lumina.rdp.close(opened.rdpId).catch(() => {});
           return;
         }
         rdpId = opened.rdpId;
+        rdpIdRef.current = opened.rdpId;
         if (opened.engine === 'agent') {
           let dropHandled = false;
           const controller = createAgentRdpController({
@@ -1999,6 +2018,201 @@ export function SessionWorkspace({
     return () => window.removeEventListener('keydown', onKey, true);
   }, [active, authReq, takeScreenshot, sendClipboard, latestRef]);
 
+  /* ----------------------------- Agent GUI bridge ----------------------------- */
+
+  const executeAgentUiTool = useCallback(async (tool: string, args: any) => {
+    const a = args && typeof args === 'object' ? args : {};
+    const cur = sessionRef.current;
+    const fail = (error: string) => ({ success: false, error });
+    if (cur.status !== 'connected') return fail('会话尚未连接');
+    const isAct = ['gui_click', 'gui_move', 'gui_scroll', 'gui_type', 'gui_key', 'gui_chord', 'gui_clipboard_set'].includes(tool);
+    if (isAct && cur.viewOnly) return fail('当前会话处于仅查看模式，禁止 Agent 发送输入');
+    const getTarget = () => {
+      if (cur.protocol === 'vnc') {
+        const rfb = rfbRef.current;
+        if (!rfb) return null;
+        const canvas = rfb._display?._backbuffer || rfb._canvas || null;
+        const el = rfb._canvas || rfb._element || null;
+        if (!canvas || !el) return null;
+        const w = Number(canvas.width) || Number(rfb._display?.width) || cur.width;
+        const h = Number(canvas.height) || Number(rfb._display?.height) || cur.height;
+        if (!w || !h) return null;
+        return { kind: 'vnc' as const, el, canvas, remote: { width: w, height: h }, rfb };
+      }
+      if (cur.protocol === 'rdp') {
+        const agent = rdpAgentControllerRef.current;
+        if (agent) {
+          const canvas = agent.getCanvas();
+          const w = Number(canvas.width) || cur.width;
+          const h = Number(canvas.height) || cur.height;
+          if (!w || !h) return null;
+          return { kind: 'agent' as const, el: canvas, canvas, remote: { width: w, height: h }, agent };
+        }
+        const display = rdpDisplayRef.current;
+        if (!display) return null;
+        const el = display.getElement?.();
+        const layer = display.getDefaultLayer?.();
+        const canvas = layer?.getCanvas?.() || layer?.toCanvas?.() || null;
+        const w = Number(display.getWidth?.()) || Number(canvas?.width) || cur.width;
+        const h = Number(display.getHeight?.()) || Number(canvas?.height) || cur.height;
+        if (!el || !w || !h) return null;
+        return { kind: 'guacd' as const, el, canvas, remote: { width: w, height: h }, display };
+      }
+      return null;
+    };
+
+    if (tool === 'gui_screenshot') {
+      const target = getTarget();
+      if (!target) return fail('当前没有可截取的远程画面');
+      const canvas = target.kind === 'vnc' ? target.rfb?._display?._backbuffer || target.rfb?._canvas : target.canvas;
+      if (!canvas || !canvas.width || !canvas.height) return fail('当前没有可截取的远程画面');
+      const frame = captureCanvasFrame(canvas, 1280, 0.68);
+      if (!frame) return fail('无法压缩远程画面');
+      return { success: true, ...frame, capturedAt: Date.now() };
+    }
+
+    if (tool === 'ui_snapshot' || tool === 'locate_text') {
+      if (cur.protocol !== 'rdp' || cur.rdpEngine !== 'agent' || !rdpIdRef.current) {
+        return fail('当前协议或 RDP 引擎不支持 UI Automation / 本地 OCR');
+      }
+      if (tool === 'locate_text' && !settingsRef.current.agentEnableOcr) {
+        return fail('本地 OCR 已在设置中关闭');
+      }
+      const cmdArgs: string[] = tool === 'locate_text'
+        ? ['locate', String(a.text || ''), ...(a.pattern ? ['--pattern'] : [])]
+        : ['automate', 'snapshot', '--interactive'];
+      if (tool === 'locate_text' && !String(a.text || '').trim()) return fail('需要提供要定位的文本');
+      const res = await window.lumina.rdp.agentCommand(rdpIdRef.current, cmdArgs);
+      if (!res || !res.success) return fail((res && res.error) || 'RDP 结构化能力调用失败');
+      return { success: true, data: res.data };
+    }
+
+    if (tool === 'gui_clipboard_get') {
+      const agent = cur.protocol === 'rdp' ? rdpAgentControllerRef.current : null;
+      const text = (agent && agent.agentClipboardGet && agent.agentClipboardGet()) || clipboardHistoryRef.current[0] || '';
+      return { success: true, text };
+    }
+
+    if (tool === 'gui_clipboard_set') {
+      const text = String(a.text == null ? '' : a.text);
+      if (cur.protocol === 'rdp' && rdpAgentControllerRef.current) {
+        rdpAgentControllerRef.current.sendClipboard(text);
+      } else if (cur.protocol === 'rdp') {
+        const rdp = rdpClientRef.current;
+        if (!rdp) return fail('RDP 会话尚未就绪');
+        const stream = rdp.createClipboardStream('text/plain');
+        const writer = new Guacamole.StringWriter(stream);
+        writer.sendText(text);
+        writer.sendEnd();
+      } else {
+        const rfb = rfbRef.current;
+        if (!rfb) return fail('VNC 会话尚未就绪');
+        rfb.clipboardPasteFrom(text);
+      }
+      setClipboardHistory((prev) => [text, ...prev.filter((t) => t !== text)].slice(0, 12));
+      return { success: true };
+    }
+
+    const target = getTarget();
+    if (!target) return fail('当前没有可操作的远程桌面画面');
+
+    if (tool === 'gui_move' || tool === 'gui_click' || tool === 'gui_scroll') {
+      const x = Number(a.x);
+      const y = Number(a.y);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return fail('坐标无效');
+      const point = {
+        x: Math.max(0, Math.min(target.remote.width - 1, Math.round(x))),
+        y: Math.max(0, Math.min(target.remote.height - 1, Math.round(y))),
+      };
+      if (target.kind === 'agent') {
+        if (tool === 'gui_move') target.agent.agentPointerMove(point.x, point.y);
+        else if (tool === 'gui_click') target.agent.agentClick(point.x, point.y, String(a.button || 'left'), Number(a.clickCount) === 2 ? 2 : 1);
+        else target.agent.agentWheel(point.x, point.y, Number(a.deltaX) || 0, Number(a.deltaY) || 0);
+      } else if (tool === 'gui_move') {
+        if (!dispatchRemoteMouseMove(target.el, point, target.remote)) return fail('无法映射鼠标坐标');
+      } else if (tool === 'gui_click') {
+        if (!dispatchRemoteClick(target.el, point, target.remote, String(a.button || 'left'), Number(a.clickCount) === 2 ? 2 : 1)) return fail('无法映射点击坐标');
+      } else {
+        if (!dispatchRemoteWheel(target.el, point, target.remote, Number(a.deltaX) || 0, Number(a.deltaY) || 0)) return fail('无法映射滚轮坐标');
+      }
+      return { success: true, remoteX: point.x, remoteY: point.y };
+    }
+
+    if (tool === 'gui_type') {
+      const text = String(a.text == null ? '' : a.text);
+      if (!text) return { success: true };
+      if (target.kind === 'agent') {
+        target.agent.agentType(text);
+      } else if (target.kind === 'vnc') {
+        for (const key of typeTextAsKeys(text)) {
+          target.rfb.sendKey(key.keysym, key.code, true);
+          target.rfb.sendKey(key.keysym, key.code, false);
+        }
+      } else {
+        const client = rdpClientRef.current;
+        if (!client) return fail('RDP 会话尚未就绪');
+        for (const key of typeTextAsKeys(text)) {
+          client.sendKeyEvent(true, key.keysym);
+          client.sendKeyEvent(false, key.keysym);
+        }
+      }
+      return { success: true };
+    }
+
+    if (tool === 'gui_key' || tool === 'gui_chord') {
+      const rawKeys = tool === 'gui_chord'
+        ? Array.isArray(a.keys) ? a.keys : []
+        : [...(Array.isArray(a.modifiers) ? a.modifiers : []), a.key].filter(Boolean);
+      if (!rawKeys.length) return fail('缺少按键');
+      const decoded = buildChord(rawKeys);
+      if (!decoded.length) return fail(`无法识别按键：${rawKeys.join('+')}`);
+      if (target.kind === 'agent') {
+        const codes = decoded.map((d) => d.agentCode).filter(Boolean);
+        if (codes.length !== decoded.length) {
+          if (decoded.length === 1) target.agent.agentType(String(rawKeys[0]));
+          else return fail('当前按键组合包含无法发送的字符');
+        } else {
+          target.agent.agentChord(codes);
+        }
+      } else if (target.kind === 'vnc') {
+        for (const key of decoded) target.rfb.sendKey(key.keysym, key.code, true);
+        for (let i = decoded.length - 1; i >= 0; i -= 1) target.rfb.sendKey(decoded[i].keysym, decoded[i].code, false);
+      } else {
+        const client = rdpClientRef.current;
+        if (!client) return fail('RDP 会话尚未就绪');
+        for (const key of decoded) client.sendKeyEvent(true, key.keysym);
+        for (let i = decoded.length - 1; i >= 0; i -= 1) client.sendKeyEvent(false, decoded[i].keysym);
+      }
+      return { success: true };
+    }
+
+    return fail(`Agent 不支持的桌面操作：${tool}`);
+  }, []);
+
+  useEffect(() => {
+    const cancelledIds = new Set<string>();
+    const offRequest = window.lumina.agent.onUiRequest(async (req) => {
+      if (!req || req.sessionId !== session.id) return;
+      let result: any;
+      try {
+        if (cancelledIds.has(req.requestId)) result = { success: false, error: '任务已取消' };
+        else result = await executeAgentUiTool(req.tool, req.args);
+      } catch (err) {
+        result = { success: false, error: errorMessage(err) };
+      }
+      if (cancelledIds.has(req.requestId)) result = { success: false, error: '任务已取消' };
+      cancelledIds.delete(req.requestId);
+      window.lumina.agent.respondUi(req.requestId, result).catch(() => {});
+    });
+    const offCancel = window.lumina.agent.onUiCancel((ev) => {
+      if (ev && ev.sessionId === session.id && ev.requestId) cancelledIds.add(ev.requestId);
+    });
+    return () => {
+      offRequest();
+      offCancel();
+    };
+  }, [session.id, executeAgentUiTool]);
+
   /* ----------------------------- derived ----------------------------- */
 
   const isConnected = session.status === 'connected';
@@ -2313,6 +2527,14 @@ export function SessionWorkspace({
               <Maximize2 size={16} />
             </button>
             <button
+              className={`icon-btn ${agentOpen ? 'active' : ''}`}
+              onClick={() => setAgentOpen((v) => !v)}
+              data-tooltip="会话 Agent"
+              aria-label="会话 Agent"
+            >
+              <Bot size={16} />
+            </button>
+            <button
               className={`icon-btn ${panelOpen ? 'active' : ''}`}
               onClick={() => setPanelOpen((v) => !v)}
               data-tooltip="会话信息面板"
@@ -2430,6 +2652,17 @@ export function SessionWorkspace({
               />
             )}
           </div>
+
+        {agentOpen && (
+          <AgentPanel
+            session={session}
+            settings={settings}
+            active={active}
+            onNotify={onNotify}
+            onOpenSettings={onOpenSettings}
+            onClose={() => setAgentOpen(false)}
+          />
+        )}
 
         {panelOpen && (
           <aside className="session-panel">

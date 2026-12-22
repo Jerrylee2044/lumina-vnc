@@ -302,6 +302,7 @@ class SshTerminalManager {
       exitCode: null,
       cols,
       rows,
+      recentOutput: '',
       info: {
         host,
         port,
@@ -349,7 +350,10 @@ class SshTerminalManager {
     stream.on('data', (chunk) => {
       if (session.closed) return;
       const text = decoder.write(chunk);
-      if (text) this.emit('sshterm:data', { termId: id, data: text });
+      if (text) {
+        session.recentOutput = (session.recentOutput + text).slice(-16000);
+        this.emit('sshterm:data', { termId: id, data: text });
+      }
     });
     stream.on('exit', (code) => {
       session.exitCode = typeof code === 'number' ? code : session.exitCode;
@@ -430,6 +434,25 @@ class SshTerminalManager {
         session.finalize('app-quit', '应用退出');
       } catch {}
     }
+  }
+
+  getClientForConnection(connectionId) {
+    const id = String(connectionId || '');
+    if (!id) return null;
+    for (const session of this.sessions.values()) {
+      if (!session.closed && session.connectionId === id && session.client) return session.client;
+    }
+    return null;
+  }
+
+  getRecentOutputByConnection(connectionId) {
+    const id = String(connectionId || '');
+    if (!id) return '';
+    let output = '';
+    for (const session of this.sessions.values()) {
+      if (!session.closed && session.connectionId === id) output += session.recentOutput || '';
+    }
+    return output.slice(-16000);
   }
 
   trustHostKey(hostKey) {

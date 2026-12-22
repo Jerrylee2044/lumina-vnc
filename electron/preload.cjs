@@ -57,7 +57,20 @@ const api = {
   rdp: {
     open: (options) => ipcRenderer.invoke('rdp:open', options),
     close: (rdpId) => ipcRenderer.invoke('rdp:close', rdpId),
+    agentCommand: (rdpId, args) => ipcRenderer.invoke('rdp:agent-command', rdpId, args),
     onClosed: (cb) => subscribe('rdp:closed', cb),
+  },
+  agent: {
+    start: (options) => ipcRenderer.invoke('agent:start', options),
+    cancel: (sessionId) => ipcRenderer.invoke('agent:cancel', sessionId),
+    status: (sessionId) => ipcRenderer.invoke('agent:status', sessionId),
+    respondConfirm: (confirmId, approved, actionHash) =>
+      ipcRenderer.invoke('agent:confirm-respond', confirmId, approved, actionHash),
+    respondUi: (requestId, result) => ipcRenderer.invoke('agent:ui-respond', requestId, result),
+    audit: (limit) => ipcRenderer.invoke('agent:audit', limit),
+    onEvent: (cb) => subscribe('agent:event', cb),
+    onUiRequest: (cb) => subscribe('agent:ui-request', cb),
+    onUiCancel: (cb) => subscribe('agent:ui-cancel', cb),
   },
   sshTerm: {
     open: (options) => ipcRenderer.invoke('sshterm:open', options),

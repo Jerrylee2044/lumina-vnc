@@ -208,6 +208,7 @@ class AgentRdpManager {
         String(height),
       ];
       if (options.domain) args.push('-d', String(options.domain));
+      if (options.enableAutomation) args.push('--enable-win-automation');
       const result = await runAgentCommand(binary, args, { timeoutMs: 32000, stdin: password });
       const parsed = parseJsonLines(result.stdout);
       if (result.error) throw new Error(`RDP 引擎启动失败：${result.error.message || '无法执行 agent-rdp'}`);
@@ -265,6 +266,24 @@ class AgentRdpManager {
     const binary = session.binary;
     if (!binary || !fs.existsSync(binary)) return;
     runAgentCommand(binary, ['--session', session.sessionName, '--json', 'disconnect'], { timeoutMs: 6000 }).catch(() => {});
+  }
+
+  async runSessionCommand(rdpId, args = []) {
+    const session = this.sessions.get(String(rdpId || ''));
+    if (!session) return { success: false, error: 'RDP 会话不存在或已关闭' };
+    const list = Array.isArray(args) ? args.map((a) => String(a)) : [];
+    if (!list.length) return { success: false, error: '缺少 agent-rdp 命令参数' };
+    const binary = session.binary;
+    if (!binary || !fs.existsSync(binary)) return { success: false, error: 'RDP 引擎缺失' };
+    const result = await runAgentCommand(binary, ['--session', session.sessionName, '--json', ...list], { timeoutMs: 15000 });
+    const parsed = parseJsonLines(result.stdout);
+    if (parsed && parsed.success === false) {
+      return { success: false, error: (parsed.error && parsed.error.message) || result.stderr || 'RDP 命令执行失败', code: parsed.error && parsed.error.code };
+    }
+    if (!result.ok && !parsed) {
+      return { success: false, error: result.timedOut ? 'RDP 命令执行超时' : result.stderr || 'RDP 命令执行失败' };
+    }
+    return { success: true, data: parsed ? parsed.data : result.stdout.trim() };
   }
 
   closeAll() {

@@ -14,6 +14,7 @@ const { SshTerminalManager } = require('./ssh-terminal.cjs');
 const { Provisioner } = require('./provision.cjs');
 const { probe } = require('./diagnostics.cjs');
 const { DemoVncServer } = require('./demo-server.cjs');
+const { AgentManager } = require('./agent/manager.cjs');
 
 app.setName('Lumina VNC');
 
@@ -47,6 +48,7 @@ let sftpManager = null;
 let rdpManager = null;
 let agentRdpManager = null;
 let sshTerminalManager = null;
+let agentManager = null;
 let provisioner = null;
 let demoServer = null;
 let pendingQuickTarget = null;
@@ -460,7 +462,12 @@ function registerIpc() {
       process.env.LUMINA_RDP_ENGINE === 'agent' ||
       Boolean(process.env.LUMINA_AGENT_RDP_BIN);
     if (useAgent) {
-      return agentRdpManager.open({ ...config, width: options.width, height: options.height });
+      return agentRdpManager.open({
+        ...config,
+        width: options.width,
+        height: options.height,
+        enableAutomation: Boolean(options.enableAutomation),
+      });
     }
     return rdpManager.open({ ...config, width: options.width, height: options.height });
   });
@@ -484,6 +491,14 @@ function registerIpc() {
 
   register('provision:run', (_event, options) => provisioner.run(options || {}));
   register('provision:cancel', (_event, jobId) => provisioner.cancel(jobId));
+
+  register('agent:start', (_event, options) => agentManager.start(options || {}));
+  register('agent:cancel', (_event, sessionId) => agentManager.cancel(sessionId));
+  register('agent:status', (_event, sessionId) => agentManager.status(sessionId));
+  register('agent:confirm-respond', (_event, confirmId, approved, actionHash) => agentManager.respondConfirm(confirmId, approved, actionHash));
+  register('agent:ui-respond', (_event, requestId, result) => agentManager.respondUi(requestId, result));
+  register('agent:audit', (_event, limit) => agentManager.auditLog(limit));
+  register('rdp:agent-command', (_event, rdpId, args) => agentManager.rdpAgentCommand(rdpId, args));
 }
 
 function wireEvents() {
@@ -529,6 +544,15 @@ function wireEvents() {
   sshTerminalManager = new SshTerminalManager((channel, payload) => {
     sendToRenderer(channel, payload);
   }, store);
+  agentManager = new AgentManager({
+    store,
+    send: (channel, payload) => sendToRenderer(channel, payload),
+    userDataDir,
+    sshTerminalManager,
+    sftpManager,
+    agentRdpManager,
+    app,
+  });
   provisioner = new Provisioner({
     emit: (event) => sendToRenderer('provision:event', event),
     store,
@@ -572,6 +596,9 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', () => {
+  try {
+    agentManager?.cancelAll();
+  } catch {}
   try {
     proxyManager?.closeAll();
   } catch {}

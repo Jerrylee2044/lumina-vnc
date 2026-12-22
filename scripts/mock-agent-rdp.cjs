@@ -11,7 +11,7 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a.startsWith('--')) {
       const key = a.slice(2);
-      if (key === 'json' || key === 'password-stdin') out[key] = true;
+      if (key === 'json' || key === 'password-stdin' || key === 'enable-win-automation') out[key] = true;
       else out[key] = argv[++i];
     } else if (a === '-u') out.username = argv[++i];
     else if (a === '-d') out.domain = argv[++i];
@@ -66,6 +66,14 @@ if (process.argv[2] === '--serve') {
 }
 
 const args = parseArgs(process.argv.slice(2));
+if (process.argv.includes('automate')) {
+  console.log(JSON.stringify({ success: true, data: { snapshot: 'mock-ui-snapshot: [Button "OK"]' } }));
+  process.exit(0);
+}
+if (process.argv.includes('locate')) {
+  console.log(JSON.stringify({ success: true, data: { matches: [{ text: 'mock text', x: 10, y: 20 }], total_lines: 1 } }));
+  process.exit(0);
+}
 if (args.command === 'disconnect') {
   console.log(JSON.stringify({ success: true, data: { type: 'disconnected' } }));
   process.exit(0);

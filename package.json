@@ -1,8 +1,8 @@
 {
   "name": "lumina-vnc",
   "productName": "Lumina VNC",
-  "version": "1.2.4",
-  "description": "Lumina — 一体化远程连接与终端工具（VNC / RDP / SSH / SFTP）",
+  "version": "1.3.0",
+  "description": "Lumina — 一体化远程连接、终端与 AI 会话 Agent（VNC / RDP / SSH / SFTP）",
   "main": "electron/main.cjs",
   "author": "Lumina",
   "license": "MIT",
@@ -20,7 +20,7 @@
     "test:x509": "node scripts/e2e-x509.cjs",
     "test:provision": "node scripts/e2e-provision.cjs",
     "test:packaged": "node scripts/e2e-packaged.cjs",
-    "test": "npm run test:demo && npm run test:full && npm run test:reconnect && npm run test:x509 && npm run test:monitor && npm run test:rdp && npm run test:rdp-agent && npm run test:ssh",
+    "test": "npm run test:demo && npm run test:full && npm run test:reconnect && npm run test:x509 && npm run test:monitor && npm run test:rdp && npm run test:rdp-agent && npm run test:ssh && npm run test:agent-core && npm run test:agent-ssh && npm run test:agent",
     "dist:dir": "npm run build && electron-builder --linux dir",
     "dist": "npm run build && electron-builder --linux AppImage",
     "test:monitor": "node scripts/e2e-monitor.cjs",
@@ -28,7 +28,10 @@
     "test:rdp": "node scripts/e2e-rdp.cjs",
     "test:ssh": "node scripts/e2e-ssh.cjs",
     "dist:win": "npm run build && node scripts/patch-builder-win.cjs && electron-builder --win nsis --x64 --config.npmRebuild=false",
-    "test:rdp-agent": "node scripts/e2e-rdp-agent.cjs"
+    "test:rdp-agent": "node scripts/e2e-rdp-agent.cjs",
+    "test:agent-core": "node scripts/test-agent-core.cjs",
+    "test:agent-ssh": "node scripts/test-agent-ssh.cjs",
+    "test:agent": "node scripts/e2e-agent.cjs"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",
@@ -80,8 +83,8 @@
       "category": "Network",
       "icon": "build/icon.png",
       "executableName": "lumina-vnc",
-      "synopsis": "一体化远程连接与终端工具（VNC / RDP / SSH）",
-      "description": "Lumina 是一款基于 Electron、React 与 noVNC 的一体化远程连接与终端工具，支持 VNC、RDP、SSH 交互式终端、SFTP 文件浏览、跳板机、远程资源监控、多标签会话、剪贴板同步、截图与录屏。",
+      "synopsis": "一体化远程连接、终端与 AI 会话 Agent（VNC / RDP / SSH / SFTP）",
+      "description": "Lumina 是一款基于 Electron、React 与 noVNC 的一体化远程连接、终端与 AI 会话 Agent 工具，支持 VNC、RDP、SSH 交互式终端、SFTP 文件浏览、远程会话 Agent、跳板机、远程资源监控、多标签会话、剪贴板同步、截图与录屏。",
       "desktop": {
         "entry": {
           "Name": "Lumina",

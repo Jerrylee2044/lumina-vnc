@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import {
+  Bot,
   Check,
   Copy,
+  KeyRound,
   Database,
   Download,
   FolderOpen,
@@ -35,7 +37,7 @@ interface SettingsModalProps {
   onNotify: (message: string, kind?: 'info' | 'success' | 'error') => void;
 }
 
-type SettingsTab = 'appearance' | 'session' | 'experience' | 'data';
+type SettingsTab = 'appearance' | 'session' | 'experience' | 'agent' | 'data';
 
 const THEMES: { value: ThemeMode; label: string; desc: string; icon: typeof Sun }[] = [
   { value: 'dark', label: '深邃夜幕', desc: '沉静深邃，适合专注的夜', icon: Moon },
@@ -63,6 +65,10 @@ export function SettingsModal({
   onNotify,
 }: SettingsModalProps) {
   const [tab, setTab] = useState<SettingsTab>('appearance');
+  const [agentBaseUrl, setAgentBaseUrl] = useState(settings.agentBaseUrl || '');
+  const [agentModel, setAgentModel] = useState(settings.agentModel || '');
+  const [agentApiKey, setAgentApiKey] = useState('');
+  const [agentSavedHint, setAgentSavedHint] = useState('');
 
   const Switch = ({
     checked,
@@ -112,6 +118,7 @@ export function SettingsModal({
               ['appearance', '外观与主题', Palette],
               ['session', '默认会话', SlidersHorizontal],
               ['experience', '交互体验', Monitor],
+              ['agent', '会话 Agent', Bot],
               ['data', '数据与安全', Database],
             ] as [SettingsTab, string, typeof Sun][]
           ).map(([value, label, Icon]) => (
@@ -384,6 +391,212 @@ export function SettingsModal({
                   在会话中按下 <span className="kbd">Ctrl</span> <span className="kbd">Shift</span>{' '}
                   <span className="kbd">V</span>，或轻点工具栏的剪贴板按钮，本机文字便会抵达远端；
                   远端复制的内容，也会在开启同步后悄然落入本机剪贴板。
+                </p>
+              </div>
+            </>
+          )}
+
+          {tab === 'agent' && (
+            <>
+              <div className="settings-section-title">模型服务</div>
+              <div className="agent-settings-grid">
+                <label className="field">
+                  <span className="field-label">模型服务地址</span>
+                  <input
+                    className="input"
+                    value={agentBaseUrl}
+                    onChange={(e) => {
+                      setAgentBaseUrl(e.target.value);
+                      setAgentSavedHint('');
+                    }}
+                    placeholder="https://api.openai.com/v1 或 http://127.0.0.1:11434/v1"
+                    spellCheck={false}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">模型名称</span>
+                  <input
+                    className="input"
+                    value={agentModel}
+                    onChange={(e) => {
+                      setAgentModel(e.target.value);
+                      setAgentSavedHint('');
+                    }}
+                    placeholder="例如 gpt-4o-mini / qwen2.5:14b"
+                    spellCheck={false}
+                  />
+                </label>
+                <label className="field form-span-2">
+                  <span className="field-label">
+                    API Key
+                    {settings.hasAgentApiKey && <span className="field-inline-value">已加密保存</span>}
+                  </span>
+                  <div className="input-wrap">
+                    <KeyRound size={14} />
+                    <input
+                      className="input"
+                      type="password"
+                      value={agentApiKey}
+                      onChange={(e) => {
+                        setAgentApiKey(e.target.value);
+                        setAgentSavedHint('');
+                      }}
+                      placeholder={settings.hasAgentApiKey ? '已保存密钥；输入新密钥可替换' : 'sk-…（仅保存在本机加密存储中）'}
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                  </div>
+                </label>
+              </div>
+              <div className="agent-settings-actions">
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => {
+                    const patch: Partial<Settings> = { agentBaseUrl: agentBaseUrl.trim(), agentModel: agentModel.trim() };
+                    if (agentApiKey.trim()) patch.agentApiKey = agentApiKey.trim();
+                    onSave(patch);
+                    setAgentApiKey('');
+                    setAgentSavedHint('模型配置已保存');
+                    onNotify('Agent 模型配置已保存', 'success');
+                  }}
+                >
+                  保存模型配置
+                </button>
+                {settings.hasAgentApiKey && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => {
+                      onSave({ clearAgentApiKey: true });
+                      setAgentApiKey('');
+                      setAgentSavedHint('API Key 已清除');
+                      onNotify('Agent API Key 已清除', 'info');
+                    }}
+                  >
+                    清除 API Key
+                  </button>
+                )}
+                {agentSavedHint && <span className="agent-saved-hint">{agentSavedHint}</span>}
+              </div>
+              <p className="settings-note">
+                <Lock size={13} /> 支持任意 OpenAI 兼容的 chat/completions 接口与本地/自建模型端点；密钥使用现有系统密钥环加密保存，不会出现在日志、审计记录或提示词上下文中。
+              </p>
+
+              <div className="settings-section-title" style={{ marginTop: 20 }}>
+                安全模式
+              </div>
+              <div className="segmented agent-safety-segmented">
+                {(
+                  [
+                    ['readonly', '只读'],
+                    ['confirm', '逐步确认'],
+                    ['auto', '自动执行'],
+                  ] as const
+                ).map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    className={settings.agentSafetyMode === mode ? 'active' : ''}
+                    onClick={() => onSave({ agentSafetyMode: mode })}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <p className="settings-note">
+                只读模式仅允许观察与查询；逐步确认会为每个改变远程状态的动作弹出精确确认；自动执行只放行白名单内低风险动作。高危操作（递归删除、格式化/分区、关机重启、修改系统安全配置、读取凭据、路径越界等）在所有模式下都会被拦截。连接编辑器中可按连接覆盖此设置。
+              </p>
+
+              <div className="settings-section-title" style={{ marginTop: 20 }}>
+                预算与超时
+              </div>
+              <div className="agent-settings-grid">
+                <label className="field">
+                  <span className="field-label">最大步数</span>
+                  <input
+                    className="input"
+                    type="number"
+                    min={1}
+                    max={60}
+                    value={settings.agentMaxSteps}
+                    onChange={(e) => onSave({ agentMaxSteps: Number(e.target.value) })}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">任务总超时（秒）</span>
+                  <input
+                    className="input"
+                    type="number"
+                    min={10}
+                    max={1800}
+                    value={settings.agentTimeoutSec}
+                    onChange={(e) => onSave({ agentTimeoutSec: Number(e.target.value) })}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">单步工具超时（秒）</span>
+                  <input
+                    className="input"
+                    type="number"
+                    min={3}
+                    max={300}
+                    value={settings.agentStepTimeoutSec}
+                    onChange={(e) => onSave({ agentStepTimeoutSec: Number(e.target.value) })}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">模型请求超时（秒）</span>
+                  <input
+                    className="input"
+                    type="number"
+                    min={5}
+                    max={300}
+                    value={settings.agentModelTimeoutSec}
+                    onChange={(e) => onSave({ agentModelTimeoutSec: Number(e.target.value) })}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">Token 预算</span>
+                  <input
+                    className="input"
+                    type="number"
+                    min={2000}
+                    max={500000}
+                    step={1000}
+                    value={settings.agentMaxTokens}
+                    onChange={(e) => onSave({ agentMaxTokens: Number(e.target.value) })}
+                  />
+                </label>
+              </div>
+
+              <div className="settings-section-title" style={{ marginTop: 20 }}>
+                观察与定位
+              </div>
+              <div className="settings-switches">
+                <Switch
+                  checked={settings.agentEnableOcr}
+                  onChange={(v) => onSave({ agentEnableOcr: v })}
+                  title="启用本地 OCR 与元素定位"
+                  desc="在 agent-rdp 引擎可用时优先使用 UI Automation 元素与本地 OCR 定位文本，视觉模型作为兜底。"
+                />
+                <Switch
+                  checked={settings.agentEnableUia}
+                  onChange={(v) => onSave({ agentEnableUia: v })}
+                  title="启用 RDP UI Automation"
+                  desc="Windows RDP 会话（agent-rdp 引擎）连接时注入临时自动化引导，使 Agent 可获取结构化界面元素；不会在远程留下常驻代理。"
+                />
+                <Switch
+                  checked={settings.agentVision}
+                  onChange={(v) => onSave({ agentVision: v })}
+                  title="向模型发送截图画面"
+                  desc="执行 GUI 任务时按需截取并压缩画面，动作后自动重新观察验证；关闭后仅使用结构化工具。"
+                />
+              </div>
+              <div className="settings-tip-card">
+                <strong>审计 · 凭据与边界</strong>
+                <p>
+                  每次任务、工具调用、人工确认与结果都会以 JSONL 记录在 <code>{appInfo?.dataDir || '数据目录'}{typeof window !== 'undefined' && appInfo?.platform === 'win32' ? '\\' : '/'}agent-audit.jsonl</code>，并对密码、Token、私钥等敏感信息脱敏。Agent 不会提权、不会自动安装远程代理，也不会把本地文件任意暴露给远程。
                 </p>
               </div>
             </>

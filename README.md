@@ -7,9 +7,9 @@
 ![Electron](https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white)
 ![noVNC](https://img.shields.io/badge/noVNC-1.7-6c63ff.svg)
-![Version](https://img.shields.io/badge/version-1.2.4-8b7bff.svg)
+![Version](https://img.shields.io/badge/version-1.3.0-8b7bff.svg)
 
-Lumina VNC 是一款基于 **Electron + React + noVNC + Guacamole/FreeRDP + IronRDP + xterm.js** 的现代远程连接客户端，支持 VNC、RDP（Windows 远程桌面）与 SSH（交互式终端）。它把命令行工具的强大能力装进一个精致、顺手的桌面应用：多标签会话、X509Plain/TLS、SSH 终端、跳板机、主机指纹校验、一键初始化远程桌面、远程资源监控、SFTP、灵活缩放与画质控制、剪贴板同步、全分辨率截图、WebM / asciicast 会话录制、命令面板与主题系统。
+Lumina VNC 是一款基于 **Electron + React + noVNC + Guacamole/FreeRDP + IronRDP + xterm.js** 的现代远程连接客户端，支持 VNC、RDP（Windows 远程桌面）、SSH（交互式终端）与 SFTP，并内置 **远程会话 Agent** 自动化能力。它把命令行工具的强大能力装进一个精致、顺手的桌面应用：多标签会话、X509Plain/TLS、SSH 终端、跳板机、主机指纹校验、一键初始化远程桌面、远程资源监控、SFTP、灵活缩放与画质控制、剪贴板同步、全分辨率截图、WebM / asciicast 会话录制、命令面板、主题系统，以及可观察、可计划、可确认、可审计的远程任务自动化。
 
 ![Lumina VNC 工作台](docs/screenshots/home.png)
 
@@ -26,6 +26,7 @@ Lumina VNC 是一款基于 **Electron + React + noVNC + Guacamole/FreeRDP + Iron
 - [SFTP 文件浏览](#sftp-文件浏览)
 - [RDP 远程桌面（Windows）](#rdp-远程桌面windows)
 - [SSH 终端](#ssh-终端)
+- [远程会话 Agent](#远程会话-agent)
 - [会话内操作与快捷键](#会话内操作与快捷键)
 - [数据与安全](#数据与安全)
 - [常见问题与排查](#常见问题与排查)
@@ -51,6 +52,7 @@ Lumina VNC 是一款基于 **Electron + React + noVNC + Guacamole/FreeRDP + Iron
 - **SSH 隧道**：支持 OpenSSH 密钥、ssh-agent，或应用内 `ssh2` 账号密码认证（无需预先配置公钥）；隧道失败时给出明确错误信息。
 - **一键初始化远程桌面**：输入 SSH 主机、端口、账号与密码，向导自动登录远程主机，检测系统与依赖，安装并配置 TigerVNC 与桌面环境，生成随机 8 位 VNC 密码，配置 systemd 开机自启，将连接与凭据保存到本地并可直接通过 SSH 隧道连接。
 - **SFTP 文件浏览**：连接成功后左侧边栏自动连接 SFTP 并切换到文件视图，可浏览远端所有可读目录；支持上传文件、上传文件夹、下载文件、递归下载文件夹，并显示传输进度。
+- **远程会话 Agent**：主进程内置 Agent Runtime，支持任意 OpenAI 兼容接口与本地/自建模型端点，使用 tool calling 完成“观察 → 计划 → 执行 → 验证”循环；统一会话工具层覆盖 SSH 命令/SFTP/系统诊断、VNC/RDP 截图/键鼠/剪贴板/快捷键、RDP UI Automation 与本地 OCR 文本定位；三档安全模式、风险分类器、动作绑定确认、取消/超时/预算、JSONL 审计与敏感信息脱敏。
 
 ### 画面与交互
 
@@ -215,8 +217,8 @@ npm run dist:dir          # 生成 release/linux-unpacked
 ### 构建 Debian 安装包
 
 ```bash
-npm run dist:deb          # 生成 release/Lumina-VNC-1.2.4-amd64.deb
-sudo dpkg -i release/Lumina-VNC-1.2.4-amd64.deb
+npm run dist:deb          # 生成 release/Lumina-VNC-1.3.0-amd64.deb
+sudo dpkg -i release/Lumina-VNC-1.3.0-amd64.deb
 ```
 
 Debian/Ubuntu 系也可直接从 GitHub Releases 下载 `.deb` 安装包。
@@ -233,14 +235,14 @@ Debian/Ubuntu 系也可直接从 GitHub Releases 下载 `.deb` 安装包。
 ./scripts/uninstall-local.sh
 ```
 
-> 打包便携版 AppImage：`npm run dist`，产物位于 `release/Lumina-VNC-1.2.4-x86_64.AppImage`；Debian 安装包使用 `npm run dist:deb`（需要网络下载 electron-builder 的打包工具）。
+> 打包便携版 AppImage：`npm run dist`，产物位于 `release/Lumina-VNC-1.3.0-x86_64.AppImage`；Debian 安装包使用 `npm run dist:deb`（需要网络下载 electron-builder 的打包工具）。
 
 ### 构建 Windows 安装包
 
 在 Linux 上可直接交叉构建 Windows x64 NSIS 安装器：
 
 ```bash
-npm run dist:win          # 生成 release/Lumina-VNC-Setup-1.2.4-x64.exe
+npm run dist:win          # 生成 release/Lumina-VNC-Setup-1.3.0-x64.exe
 ```
 
 安装器支持自选安装目录、桌面快捷方式与开始菜单快捷方式，未配置代码签名证书时 Windows 可能显示 SmartScreen 提示。
@@ -390,6 +392,43 @@ Windows 版内置 VNC、RDP、SSH 终端、SFTP 与远程资源监控。RDP 使�
 - SFTP 操作使用远端 SSH 账号自身的文件权限：从主目录开始，可通过根目录/上一级浏览所有有权限访问的路径。
 - 上传遇到同名文件会直接覆盖；当前版本暂不包含远端删除、重命名、权限修改与在线编辑。
 
+## 远程会话 Agent
+
+Lumina 在会话工作区中内置了 **会话 Agent**，通过顶部工具栏的 Agent 图标（`会话 Agent`）打开独立面板。Agent 采用“本机 Agent 编排 + 统一会话工具层 + 协议适配器”架构：运行时位于主进程，模型密钥只保存在主进程的加密存储中；所有远程动作都经过统一安全策略、确认绑定与审计，渲染层不直接接触模型密钥。
+
+### 快速开始
+
+1. 打开 **设置 → 会话 Agent**，填写：
+   - **模型服务地址**：任意 OpenAI 兼容端点，例如 `https://api.openai.com/v1`、`http://127.0.0.1:11434/v1`（Ollama）或企业自建网关；
+   - **模型名称**：如 `gpt-4o-mini`、`qwen2.5:14b` 或自建模型名；
+   - **API Key**：使用系统密钥环加密保存为 `settings.json` 中的 `agentApiKeyEnc`，不会返回渲染进程、不会出现在日志/审计记录/提示词上下文中。
+2. 按需调整 **最大步数**、**任务总超时 / 单步工具超时 / 模型请求超时**、**Token 预算**，以及是否启用 **本地 OCR 与元素定位**、**RDP UI Automation** 与 **截图视觉输入**。
+3. 连接任意 VNC / RDP / SSH 会话，打开 Agent 面板，描述任务并点击 **开始任务**。Agent 会展示步骤计划、每一步工具调用、耗时、执行日志与最终结果；可随时 **停止任务**，完成后可一键 **重试**。
+
+### 安全模式
+
+| 模式 | 行为 |
+| --- | --- |
+| **只读** | 仅允许观察与查询：截图、终端输出、只读 SSH 命令、文件列表/读取、系统状态、剪贴板读取、UI 元素与 OCR 定位。任何改变远程状态的动作都会被拒绝。 |
+| **逐步确认（默认）** | 所有会改变远程状态的动作（执行命令、写入/上传/下载文件、点击/输入/按键/设置剪贴板等）都会弹出确认窗口，显示精确命令、路径、按键、坐标与风险等级；确认绑定到具体动作内容哈希，确认后若动作内容发生变化会被拒绝。 |
+| **自动执行** | 仅放行白名单内低风险动作（只读观察、只读 SSH 查询、文件列表、只读界面操作如截图/点击/移动/滚动/输入等）；写命令、特殊组合键与文件写入仍需确认模式或会被拒绝。 |
+
+所有模式都会先经过 **风险分类器**：递归删除、磁盘格式化/分区、关机重启、修改系统安全配置、提权、读取凭据/私钥、本地路径越界、远程路径穿越等高风险操作会被硬性拦截，模型无法绕过。
+
+### 工具能力
+
+- **SSH（复用 ssh2 会话 / 跳板机）**：`ssh_exec` 命令执行（超时、取消、退出码与输出截断）、`ssh_system_status` 系统诊断、`ssh_list_processes` 进程诊断、`observe_terminal` 读取交互式终端最近输出；`sftp_list / sftp_read / sftp_write / sftp_upload / sftp_download` 文件操作优先走结构化 SFTP。
+- **RDP**：`gui_screenshot` 截图观察、`gui_click / gui_move / gui_scroll` 键鼠操作、`gui_type / gui_key / gui_chord` 文本与快捷键、`gui_clipboard_get / gui_clipboard_set` 剪贴板；Windows agent-rdp 引擎支持 `ui_snapshot`（UI Automation 结构化元素）与 `locate_text`（本地 OCR 文本定位），脚本化引导仅在连接时临时注入，不在远程留下常驻代理。
+- **VNC**：复用 noVNC 帧缓冲与输入通道，提供截图、鼠标/键盘/滚轮、剪贴板与快捷键；配置了 SSH 隧道/监控时，文件与命令操作走 SFTP/SSH。
+- **坐标与验证**：模型使用最近一次截图的图像像素坐标，运行时按 `imageWidth/imageHeight → remoteWidth/remoteHeight` 换算为远程分辨率，渲染层再按当前缩放与画布矩形映射；执行坐标动作前必须先截图，所有动作后自动重新截图验证并把新画面回传给模型，不允许模型假定成功。
+- **效率与准确率**：只读观察支持短期缓存与节流、重复动作自动跳过、上下文与工具输出裁剪压缩；有限重试、连续 3 次失败立即停止、非法模型输出（未知工具/坏 JSON）立即停止、Token/步数/时间预算上限。
+
+### 审计与脱敏
+
+- 审计日志写入 `<数据目录>/agent-audit.jsonl`（Linux 默认 `~/.config/lumina-vnc/agent-audit.jsonl`，Windows 位于应用数据目录），记录 `task_start / tool_call / confirm_request / confirm_result / tool_result / task_end`，包含动作哈希、风险等级、确认结果与耗时。
+- 日志与模型上下文对密码、Token、API Key、Bearer 头、私钥块等敏感信息脱敏；连接凭据与模型密钥永不进入提示词或审计内容。
+- Agent 不提升权限、不默认安装远程代理、不把本地文件任意暴露给远程：本地上传/下载路径被限制在下载、文档、桌面与临时目录内，且禁止访问凭据目录。
+
 ## 会话内操作与快捷键
 
 - 点击远程画面即可聚焦键盘；之后普通按键与 Ctrl 组合键会发送给远程主机（包括 Ctrl+Alt+Del，noVNC 会直接处理）。
@@ -419,6 +458,7 @@ Windows 版内置 VNC、RDP、SSH 终端、SFTP 与远程资源监控。RDP 使�
   - `connections.json`：连接、分组、标签、CA 路径与加密后的凭据
   - `settings.json`：主题、默认会话、重连与提醒等设置
   - `history.json`：最近会话历史（最多保留 250 条）
+  - `agent-audit.jsonl`：Agent 任务、工具调用、确认与结果审计日志（JSONL，敏感信息脱敏）
 - 密码保存：
   - 优先调用 Electron `safeStorage`（系统密钥环，如 gnome-libsecret / kwallet）；
   - 如果系统没有可用的密钥环，会回退到 `b64:` 基础混淆并在“设置 → 数据与安全”以及首页安全卡片中明确提示；
@@ -429,6 +469,8 @@ Windows 版内置 VNC、RDP、SSH 终端、SFTP 与远程资源监控。RDP 使�
 - 所有渲染层能力通过 `contextBridge` 暴露的最小 IPC 接口访问，渲染进程禁用 Node.js 集成并启用上下文隔离。
 - 资源监控只执行读取 `/proc/stat`、`/proc/meminfo`、`df -Pk /` 与 `/proc/loadavg` 的只读命令，不会修改远端系统。
 - SFTP 复用已加密保存的 SSH 凭据（`ssh.passwordEnc` / `monitorPasswordEnc`），不会把密码传给渲染进程；上传操作受远端 SSH 账号文件权限限制。
+- Agent 模型 API Key 通过 `safeStorage` 加密保存为 `agentApiKeyEnc`，`settings:get` 仅返回 `hasAgentApiKey`，不会暴露明文；Agent 审计日志与模型上下文在写入前统一脱敏。
+- Agent 工具执行前必须经过风险分类器与安全模式判定；逐步确认绑定动作内容哈希，模型输出无法绕过确认；所有命令与网络动作都支持超时与随时取消。
 - SSH 终端的私钥口令（`terminal.keyPassphraseEnc`）、跳板机密码（`terminal.jumpPasswordEnc`）与跳板机私钥口令（`terminal.jumpKeyPassphraseEnc`）同样使用系统密钥环加密；SSH 主机指纹仅保存 SHA256 指纹到 `known_hosts.json`，不保存私钥或密码。
 
 ## 性能与后台节流
@@ -490,9 +532,12 @@ npm run test:monitor       # 模拟 SSH 服务器：远程资源监控采集、�
 npm run test:rdp           # RDP 连接表单、凭据保存、错误提示与连接流程（6 项）
 npm run test:rdp-agent     # Windows 版 agent-rdp RDP 引擎：画面、输入、剪贴板、特殊按键与错误提示（8 项）
 npm run test:ssh           # SSH 终端：指纹确认、xterm 交互、重连、SFTP、广播输入、跳板机（14 项）
+npm run test:agent-core    # Agent 运行时与安全策略：循环/取消/超时/坐标换算/风险拦截/确认绑定/脱敏（38 项）
+npm run test:agent-ssh     # Agent SSH 适配器：复用会话、命令执行、系统/进程诊断、超时与取消（7 项）
+npm run test:agent         # 会话 Agent 端到端：设置、面板、确认弹窗、GUI 观察→点击→验证、取消与审计（14 项）
 npm run test:provision     # 一键初始化远程桌面端到端测试（需要可 SSH 登录的测试目标）
 npm run test:packaged      # 已安装的打包版本冒烟测试（3 项，需先 install-local.sh）
-npm test                   # 前八项串行执行（共 117 项）
+npm test                   # 十一项串行执行（共 176 项）
 npm run mock-vnc -- --port 5901 --auth vnc --fail-first
 ```
 
@@ -530,12 +575,13 @@ lumina-vnc/
 │   ├── rdp-agent.cjs          # Windows RDP 引擎管理：agent-rdp（IronRDP）进程与 WebSocket 流
 │   ├── provision.cjs          # 一键初始化：远程检测、安装 TigerVNC 与桌面、systemd、保存连接
 │   ├── diagnostics.cjs        # VNC 握手指南/延迟/X509Plain TLS 探测
+│   ├── agent/                 # 远程会话 Agent：runtime、工具层、SSH/GUI 适配、策略、脱敏、审计与主进程管理
 │   ├── demo-server.cjs        # 内置演示服务 + 测试模拟 RFB 服务
 │   └── assets/                # 演示桌面图与图标
 ├── src/
 │   ├── App.tsx                # 应用状态、标签页、快捷键、命令面板
-│   ├── components/            # 侧栏、SFTP 面板、SSH 终端 TerminalPane、工作台、会话、弹窗、初始化向导、Toast 等
-│   ├── lib/                   # 地址解析、格式化、VNC 按键、agent RDP 画布/输入控制器
+│   ├── components/            # 侧栏、SFTP 面板、SSH 终端 TerminalPane、工作台、会话、AgentPanel、弹窗、初始化向导、Toast 等
+│   ├── lib/                   # 地址解析、格式化、VNC 按键、agent RDP 画布/输入控制器、Agent 坐标与桌面输入辅助
 │   ├── styles/                # 设计变量与各模块样式（含 sftp.css）
 │   └── types.ts
 ├── scripts/                   # 构建资源、测试、安装/卸载、模拟服务

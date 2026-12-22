@@ -92,6 +92,7 @@ function presetFromSession(session: Session): Connection {
     terminal: { ...session.terminal, jump: { ...session.terminal.jump } },
     securityMode: session.securityMode,
     caCertPath: session.caCertPath,
+    agentSafetyMode: session.agentSafetyMode,
     hasPassword: session.hasPassword,
     createdAt: 0,
     updatedAt: 0,
@@ -248,6 +249,7 @@ export default function App() {
             terminal: { ...DEFAULT_TERMINAL, jump: { ...DEFAULT_JUMP } },
             securityMode: 'auto',
             caCertPath: '',
+            agentSafetyMode: 'inherit',
             hasPassword: false,
             createdAt: 0,
             updatedAt: 0,
@@ -952,6 +954,7 @@ export default function App() {
                   const conn = connections.find((c) => c.id === connectionId);
                   if (conn) openEditConnection(conn);
                 }}
+                onOpenSettings={() => setModal({ type: 'settings' })}
                 reconnectSignal={reconnectSignals[session.id] || 0}
               />
             ))}

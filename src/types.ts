@@ -2,6 +2,8 @@ export type ViewMode = 'fit' | 'actual' | 'remote' | 'custom';
 export type ThemeMode = 'dark' | 'light' | 'system';
 export type AccentName = 'aurora' | 'ocean' | 'sunset' | 'emerald' | 'gold';
 export type SecurityMode = 'auto' | 'x509plain';
+export type AgentSafetyMode = 'readonly' | 'confirm' | 'auto';
+export type ConnectionAgentSafetyMode = 'inherit' | AgentSafetyMode;
 
 export type TransferProtocol = 'vnc' | 'rdp' | 'ssh';
 
@@ -112,6 +114,7 @@ export interface Connection {
   terminal: SshTerminalConfig;
   securityMode: SecurityMode;
   caCertPath: string;
+  agentSafetyMode: ConnectionAgentSafetyMode;
   hasPassword: boolean;
   createdAt: number;
   updatedAt: number;
@@ -142,6 +145,7 @@ export interface ConnectionInput {
   terminal?: SshTerminalConfig;
   securityMode: SecurityMode;
   caCertPath: string;
+  agentSafetyMode?: ConnectionAgentSafetyMode;
   password?: string;
   clearPassword?: boolean;
 }
@@ -163,6 +167,20 @@ export interface Settings {
   confirmCloseTabs: boolean;
   showRecent: boolean;
   showDemoCard: boolean;
+  agentBaseUrl: string;
+  agentModel: string;
+  agentApiKey?: string;
+  clearAgentApiKey?: boolean;
+  hasAgentApiKey?: boolean;
+  agentMaxSteps: number;
+  agentTimeoutSec: number;
+  agentStepTimeoutSec: number;
+  agentModelTimeoutSec: number;
+  agentMaxTokens: number;
+  agentSafetyMode: AgentSafetyMode;
+  agentEnableOcr: boolean;
+  agentEnableUia: boolean;
+  agentVision: boolean;
 }
 
 export interface HistoryEntry {
@@ -200,6 +218,7 @@ export interface Session {
   terminal: SshTerminalConfig;
   securityMode: SecurityMode;
   caCertPath: string;
+  agentSafetyMode: ConnectionAgentSafetyMode;
   isDemo: boolean;
   hasPassword: boolean;
   shared: boolean;
@@ -452,7 +471,7 @@ export interface LuminaApi {
     onStats: (cb: (stats: RemoteMonitorStats) => void) => () => void;
   };
   rdp: {
-    open: (options: { connectionId: string; width?: number; height?: number }) => Promise<{
+    open: (options: { connectionId: string; width?: number; height?: number; enableAutomation?: boolean }) => Promise<{
       engine?: 'guacd' | 'agent';
       rdpId: string;
       wsUrl: string;
@@ -460,7 +479,26 @@ export interface LuminaApi {
       viewport?: { width: number; height: number };
     }>;
     close: (rdpId: string) => Promise<{ closed: boolean }>;
+    agentCommand: (rdpId: string, args: string[]) => Promise<{ success: boolean; data?: any; error?: string }>;
     onClosed: (cb: (event: { rdpId: string; reason: string }) => void) => () => void;
+  };
+  agent: {
+    start: (options: {
+      sessionId: string;
+      connectionId?: string | null;
+      protocol: TransferProtocol;
+      task: string;
+      safetyMode?: AgentSafetyMode;
+      session?: { name?: string; host?: string; port?: number; width?: number; height?: number };
+    }) => Promise<{ ok: boolean; taskId: string }>;
+    cancel: (sessionId: string) => Promise<{ canceled: boolean }>;
+    status: (sessionId: string) => Promise<{ running: boolean; taskId: string | null }>;
+    respondConfirm: (confirmId: string, approved: boolean, actionHash?: string) => Promise<{ ok: boolean; error?: string }>;
+    respondUi: (requestId: string, result: any) => Promise<{ ok: boolean; error?: string }>;
+    audit: (limit?: number) => Promise<any[]>;
+    onEvent: (cb: (event: any) => void) => () => void;
+    onUiRequest: (cb: (request: { requestId: string; sessionId: string; tool: string; args: any }) => void) => () => void;
+    onUiCancel: (cb: (event: { requestId: string; sessionId: string }) => void) => () => void;
   };
   sshTerm: {
     open: (options: { connectionId: string; cols?: number; rows?: number }) => Promise<SshTermOpenResult>;
@@ -589,4 +627,16 @@ export const DEFAULT_SETTINGS: Settings = {
   confirmCloseTabs: true,
   showRecent: true,
   showDemoCard: true,
+  agentBaseUrl: '',
+  agentModel: '',
+  hasAgentApiKey: false,
+  agentMaxSteps: 12,
+  agentTimeoutSec: 300,
+  agentStepTimeoutSec: 60,
+  agentModelTimeoutSec: 90,
+  agentMaxTokens: 40000,
+  agentSafetyMode: 'confirm',
+  agentEnableOcr: true,
+  agentEnableUia: true,
+  agentVision: true,
 };

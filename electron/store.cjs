@@ -20,6 +20,17 @@ const DEFAULT_SETTINGS = {
   confirmCloseTabs: true,
   showRecent: true,
   showDemoCard: true,
+  agentBaseUrl: '',
+  agentModel: '',
+  agentMaxSteps: 12,
+  agentTimeoutSec: 300,
+  agentStepTimeoutSec: 60,
+  agentModelTimeoutSec: 90,
+  agentMaxTokens: 40000,
+  agentSafetyMode: 'confirm',
+  agentEnableOcr: true,
+  agentEnableUia: true,
+  agentVision: true,
 };
 
 const DEFAULT_SSH = {
@@ -176,6 +187,9 @@ function cleanConnection(input, existing) {
     terminal,
     securityMode,
     caCertPath: cleanText(input.caCertPath, 1024),
+    agentSafetyMode: ['inherit', 'readonly', 'confirm', 'auto'].includes(input.agentSafetyMode)
+      ? input.agentSafetyMode
+      : 'inherit',
     createdAt: existing ? existing.createdAt : now,
     updatedAt: now,
     lastConnectedAt: existing ? existing.lastConnectedAt || null : null,
@@ -594,7 +608,26 @@ class Store {
   }
 
   getSettings() {
-    return { ...DEFAULT_SETTINGS, ...this.settings };
+    const { agentApiKeyEnc, ...rest } = { ...DEFAULT_SETTINGS, ...this.settings };
+    return { ...rest, hasAgentApiKey: Boolean(agentApiKeyEnc) };
+  }
+
+  getAgentConfig() {
+    const raw = { ...DEFAULT_SETTINGS, ...this.settings };
+    return {
+      baseUrl: raw.agentBaseUrl,
+      model: raw.agentModel,
+      apiKey: this.settings.agentApiKeyEnc ? this.decryptSecret(this.settings.agentApiKeyEnc) : '',
+      hasApiKey: Boolean(this.settings.agentApiKeyEnc),
+      maxSteps: raw.agentMaxSteps,
+      timeoutSec: raw.agentTimeoutSec,
+      stepTimeoutSec: raw.agentStepTimeoutSec,
+      modelTimeoutSec: raw.agentModelTimeoutSec,
+      maxTokens: raw.agentMaxTokens,
+      safetyMode: raw.agentSafetyMode,
+      enableOcr: raw.agentEnableOcr,
+      vision: raw.agentVision,
+    };
   }
 
   saveSettings(patch) {
@@ -604,13 +637,37 @@ class Store {
       theme: ['dark', 'light', 'system'],
       accent: ['aurora', 'ocean', 'sunset', 'emerald', 'gold'],
       defaultViewMode: ['fit', 'actual', 'remote'],
+      agentSafetyMode: ['readonly', 'confirm', 'auto'],
+    };
+    const limits = {
+      defaultZoom: [25, 400],
+      defaultQuality: [0, 9],
+      defaultCompression: [0, 9],
+      autoReconnectAttempts: [1, 10],
+      agentMaxSteps: [1, 60],
+      agentTimeoutSec: [10, 1800],
+      agentStepTimeoutSec: [3, 300],
+      agentModelTimeoutSec: [5, 300],
+      agentMaxTokens: [2000, 500000],
     };
     for (const [key, value] of Object.entries(patch)) {
+      if (key === 'agentApiKey') {
+        if (typeof value === 'string' && value.trim().length > 0) next.agentApiKeyEnc = this.encryptSecret(value.trim());
+        continue;
+      }
+      if (key === 'clearAgentApiKey') {
+        if (value) delete next.agentApiKeyEnc;
+        continue;
+      }
+      if (key === 'hasAgentApiKey' || key === 'agentApiKeyEnc') continue;
       if (!(key in DEFAULT_SETTINGS)) continue;
       if (enumChecks[key] && !enumChecks[key].includes(value)) continue;
       if (typeof DEFAULT_SETTINGS[key] === 'boolean') next[key] = Boolean(value);
       else if (typeof DEFAULT_SETTINGS[key] === 'number') {
-        next[key] = clampInt(value, 0, key === 'defaultZoom' ? 400 : 20, DEFAULT_SETTINGS[key]);
+        const [min, max] = limits[key] || [0, 20];
+        next[key] = clampInt(value, min, max, DEFAULT_SETTINGS[key]);
+      } else if (key === 'agentBaseUrl' || key === 'agentModel') {
+        next[key] = cleanText(value, key === 'agentBaseUrl' ? 1024 : 200);
       } else next[key] = value;
     }
     this.settings = next;

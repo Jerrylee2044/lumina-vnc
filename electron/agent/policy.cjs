@@ -1,0 +1,453 @@
+const crypto = require('crypto');
+const path = require('path');
+const os = require('os');
+const { redactString, redactDeep } = require('./redact.cjs');
+
+const READ_ONLY_COMMANDS = new Set([
+  'ls', 'll', 'pwd', 'cat', 'head', 'tail', 'less', 'more', 'file', 'stat', 'du', 'df', 'free', 'uptime',
+  'uname', 'whoami', 'id', 'hostname', 'date', 'echo', 'printf', 'ps', 'pgrep', 'grep', 'wc', 'sort', 'uniq',
+  'cut', 'tr', 'which', 'whereis', 'lscpu', 'lsblk', 'lsusb', 'lspci', 'nproc', 'vmstat', 'iostat', 'dmesg',
+  'getent', 'host', 'dig', 'nslookup', 'ping', 'printenv', 'env', 'type', 'test', 'basename', 'dirname',
+  'realpath', 'readlink', 'md5sum', 'sha1sum', 'sha256sum', 'true', 'false', 'sleep', 'find', 'tree',
+  'systemctl', 'journalctl', 'git', 'docker', 'kubectl', 'ss', 'netstat', 'ip', 'lsof', 'findmnt', 'blkid',
+]);
+
+const HIGH_RISK_PATTERNS = [
+  { re: /(^|[;&|]\s*)(sudo|su|doas|pkexec)\b/i, reason: '禁止提权操作' },
+  { re: /\b(runas|start-process\b.*-verb\s+runas)\b/i, reason: '禁止提权操作' },
+  { re: /\brm\s+(-[a-z]*r[a-z]*f?|-[a-z]*f[a-z]*r)\b/i, reason: '禁止递归删除' },
+  { re: /\b(remove-item|ri|del|erase|rd|rmdir)\b.*(-recurse|\/s\b|\/q\b)/i, reason: '禁止递归删除' },
+  { re: /\brm\s+(-[^\s]+\s+)*(\/|\/\*|~|~\/\*|\*)(\s|$)/i, reason: '禁止删除关键路径' },
+  { re: /\b(mkfs(\.\w+)?|fdisk|sfdisk|parted|wipefs|gdisk|diskpart)\b/i, reason: '禁止磁盘格式化或分区操作' },
+  { re: /\bformat\s+[a-z]:/i, reason: '禁止磁盘格式化或分区操作' },
+  { re: /\bdd\b.*\bof=\/dev\//i, reason: '禁止直接写入块设备' },
+  { re: /\b(shutdown|reboot|poweroff|halt|telinit\s+[06]|init\s+[06])\b/i, reason: '禁止关机或重启' },
+  { re: /\b(restart-computer|stop-computer|shutdown\.exe)\b/i, reason: '禁止关机或重启' },
+  { re: /\bsystemctl\s+(reboot|poweroff|halt|kexec)\b/i, reason: '禁止关机或重启' },
+  { re: /\bsystemctl\s+(stop|disable|mask)\s+[^\n]*(sshd|\bssh\b|firewalld|\bufw\b|apparmor|auditd|ebtables|nftables)\b/i, reason: '禁止修改系统安全配置' },
+  { re: /\b(visudo|useradd|usermod|userdel|passwd|chpasswd|adduser|deluser|groupadd|groupdel)\b/i, reason: '禁止修改系统账户或安全配置' },
+  { re: /\bnet\s+(user|localgroup)\b/i, reason: '禁止修改系统账户或安全配置' },
+  { re: /\b(iptables\s+(-f|-p|--flush|--policy)|ufw\s+(disable|reset)|setenforce\s+0|aa-disable|auditctl\s+-e\s+0)\b/i, reason: '禁止修改系统安全配置' },
+  { re: /\b(netsh\s+advfirewall|set-mppreference|add-mppreference|set-executionpolicy)\b/i, reason: '禁止修改系统安全配置' },
+  { re: /\b(bcdedit|bootrec|vssadmin\s+delete|wbadmin\s+delete|cipher\s+\/w)\b/i, reason: '禁止修改启动或恢复配置' },
+  { re: /\b(reg\s+(add|delete|import|load|unload)\b.*(hklm|hkey_local_machine|sam|security|system))/i, reason: '禁止修改系统注册表安全项' },
+  { re: /(\/etc\/(shadow|gshadow|sudoers|sudoers\.d|ssh\/sshd_config)|\/etc\/pam\.d\/|authorized_keys)/i, reason: '禁止读取或修改系统安全配置/凭据' },
+  { re: /(\.ssh\/id_(rsa|dsa|ecdsa|ed25519)|id_rsa|id_ed25519|id_ecdsa|\.aws\/credentials|\.kube\/config|\.docker\/config\.json|\.git-credentials|\.netrc|credentials\.json|logins\.json|key4\.db|login data|lsass|mimikatz|procdump|cmdkey\s+\/list|security\s+(find-generic-password|dump-keychain)|reg\s+save\b.*(sam|security|system))/i, reason: '禁止读取凭据或密钥材料' },
+  { re: /\b(crontab\s+-r|sysctl\s+-w\s+.*(kernel\.|net\.ip_forward)|chmod\s+(-r\s+)?\d+\s+\/(\s|$)|chown\s+(-r\s+)?\S+\s+\/(\s|$))/i, reason: '禁止破坏系统权限或安全配置' },
+  { re: /\b(find\b.*-(delete|exec)|xargs\s+rm\b)/i, reason: '禁止批量删除' },
+  { re: /\b(mv|cp|ln|tee|truncate)\b.*(\/etc\/|\/boot\/|\/usr\/bin\/|\/sbin\/)/i, reason: '禁止写入系统关键目录' },
+  { re: /\b(>\s*\/etc\/|>>\s*\/etc\/|>\s*\/boot\/|>\s*\/dev\/sd)/i, reason: '禁止写入系统关键路径' },
+];
+
+const SAFE_AUTO_TOOLS = new Set([
+  'gui_move',
+  'gui_scroll',
+  'gui_click',
+  'gui_type',
+  'gui_screenshot',
+  'ui_snapshot',
+  'locate_text',
+  'gui_clipboard_get',
+  'observe_terminal',
+  'ssh_system_status',
+  'ssh_list_processes',
+  'sftp_list',
+]);
+
+const TOOL_RISK = {
+  ssh_exec: 'medium',
+  ssh_system_status: 'read',
+  ssh_list_processes: 'read',
+  observe_terminal: 'read',
+  sftp_list: 'read',
+  sftp_read: 'read',
+  sftp_write: 'medium',
+  sftp_upload: 'medium',
+  sftp_download: 'medium',
+  gui_screenshot: 'read',
+  gui_move: 'low',
+  gui_scroll: 'low',
+  gui_click: 'low',
+  gui_type: 'low',
+  gui_key: 'medium',
+  gui_chord: 'medium',
+  gui_clipboard_get: 'read',
+  gui_clipboard_set: 'medium',
+  ui_snapshot: 'read',
+  locate_text: 'read',
+};
+
+function stripQuotes(value) {
+  const text = String(value || '').trim();
+  if ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'"))) {
+    return text.slice(1, -1);
+  }
+  return text;
+}
+
+function splitCommandSegments(command) {
+  const segments = [];
+  let current = '';
+  let quote = '';
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i];
+    if (quote) {
+      current += ch;
+      if (ch === quote && command[i - 1] !== '\\') quote = '';
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === ';' || ch === '\n') {
+      segments.push(current);
+      current = '';
+      continue;
+    }
+    if ((ch === '&' && command[i + 1] === '&') || (ch === '|' && command[i + 1] === '|')) {
+      segments.push(current);
+      current = '';
+      i += 1;
+      continue;
+    }
+    if (ch === '|') {
+      segments.push(current);
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  if (current) segments.push(current);
+  return segments.map((s) => s.trim()).filter(Boolean);
+}
+
+function isReadOnlyCommand(command) {
+  const raw = String(command || '').trim();
+  if (!raw) return false;
+  if (/[`$]\(/.test(raw)) return false;
+  if (/(^|[^2])>\s*[^&]/.test(raw) || />>/.test(raw)) return false;
+  const segments = splitCommandSegments(raw);
+  if (!segments.length) return false;
+  for (const segment of segments) {
+    const tokens = segment.split(/\s+/).filter(Boolean);
+    let idx = 0;
+    while (idx < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[idx])) idx += 1;
+    const binRaw = tokens[idx] || '';
+    const bin = binRaw.split('/').pop().toLowerCase();
+    if (!bin) return false;
+    if (!READ_ONLY_COMMANDS.has(bin)) return false;
+    if (bin === 'find' && /\s-(delete|exec|execdir|ok)\b/i.test(segment)) return false;
+    if (bin === 'env' || bin === 'printenv') {
+      if (tokens.slice(idx + 1).some((t) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(t))) return false;
+    }
+    if (bin === 'systemctl') {
+      const sub = (tokens[idx + 1] || '').toLowerCase();
+      if (!['status', 'is-active', 'is-enabled', 'show', 'list-units', 'list-unit-files', 'cat'].includes(sub)) return false;
+    }
+    if (bin === 'ip') {
+      const sub = (tokens[idx + 1] || '').toLowerCase();
+      if (!['addr', 'address', 'a', 'route', 'r', 'link', 'l'].includes(sub)) return false;
+      if (/\b(set|add|del|delete|change|replace|flush)\b/i.test(segment)) return false;
+    }
+    if (bin === 'git') {
+      const sub = (tokens[idx + 1] || '').toLowerCase();
+      if (!['status', 'log', 'diff', 'show', 'branch', 'remote', 'rev-parse', 'describe', 'tag'].includes(sub)) return false;
+      if (sub === 'branch' && tokens.some((t) => /^-(d|D|m|M)$/.test(t))) return false;
+    }
+    if (bin === 'docker') {
+      const sub = (tokens[idx + 1] || '').toLowerCase();
+      if (!['ps', 'images', 'logs', 'inspect', 'version', 'info', 'stats'].includes(sub)) return false;
+    }
+    if (bin === 'kubectl') {
+      const sub = (tokens[idx + 1] || '').toLowerCase();
+      if (!['get', 'describe', 'logs', 'version', 'api-resources'].includes(sub)) return false;
+    }
+    if (bin === 'journalctl' && /--vacuum|--rotate|--flush/.test(segment)) return false;
+  }
+  return true;
+}
+
+function normalizeRemotePath(input) {
+  const raw = String(input || '').replace(/\\/g, '/').trim();
+  if (!raw) return '/';
+  if (raw.includes('\0')) return '';
+  const expanded = raw.startsWith('~') ? `/home/user${raw.slice(1)}` : raw;
+  const normalized = path.posix.normalize(expanded.startsWith('/') ? expanded : `/${expanded}`);
+  return normalized;
+}
+
+function isTraversalPath(input) {
+  const raw = String(input || '').replace(/\\/g, '/');
+  return raw.split('/').includes('..');
+}
+
+function isSensitiveRemotePath(input) {
+  const p = normalizeRemotePath(input).toLowerCase();
+  const home = `/home/${os.userInfo().username || 'user'}`;
+  const patterns = [
+    /^\/etc\/(shadow|gshadow|sudoers|sudoers\.d|ssh\/sshd_config|pam\.d)/,
+    /(^|\/)\.ssh\/id_(rsa|dsa|ecdsa|ed25519)/,
+    /(^|\/)\.ssh\/authorized_keys$/,
+    /(^|\/)\.aws\/credentials$/,
+    /(^|\/)\.kube\/config$/,
+    /(^|\/)\.docker\/config\.json$/,
+    /(^|\/)\.git-credentials$/,
+    /(^|\/)\.netrc$/,
+    /(^|\/)credentials\.json$/,
+    /(^|\/)logins\.json$/,
+    /(^|\/)key4\.db$/,
+    /(^|\/)login data$/,
+    /^\/proc\/.*\/environ$/,
+  ];
+  if (p.startsWith(home.toLowerCase() + '/.ssh/') && /id_|authorized_keys/.test(p)) return true;
+  return patterns.some((re) => re.test(p));
+}
+
+function defaultLocalRoots() {
+  const home = os.homedir();
+  return [path.join(home, 'Downloads'), path.join(home, 'Documents'), path.join(home, 'Desktop'), os.tmpdir()].map((p) =>
+    path.resolve(p)
+  );
+}
+
+function resolveLocalPath(input, roots) {
+  const raw = String(input || '').trim();
+  if (!raw || raw.includes('\0')) return { ok: false, reason: '本地路径无效' };
+  if (isTraversalPath(raw)) return { ok: false, reason: '路径越界：不允许包含 .. 的本地路径' };
+  let expanded = raw;
+  if (raw === '~') expanded = os.homedir();
+  else if (raw.startsWith('~/')) expanded = path.join(os.homedir(), raw.slice(2));
+  const resolved = path.resolve(expanded);
+  const allowed = (Array.isArray(roots) && roots.length ? roots : defaultLocalRoots()).map((r) => path.resolve(String(r)));
+  const inside = allowed.some((root) => resolved === root || resolved.startsWith(root + path.sep));
+  if (!inside) return { ok: false, reason: `本地路径越界：仅允许访问 ${allowed.join('、')}` };
+  const lower = resolved.toLowerCase();
+  const home = os.homedir().toLowerCase();
+  if (/(^|[\\/])\.ssh([\\/]|$)|(^|[\\/])\.aws([\\/]|$)|(^|[\\/])\.gnupg([\\/]|$)/.test(lower) || lower.startsWith('/etc/')) {
+    return { ok: false, reason: '禁止读取本地凭据或系统敏感目录' };
+  }
+  if (home && resolved === os.homedir()) return { ok: false, reason: '本地路径越界：不允许直接访问用户主目录' };
+  return { ok: true, path: resolved };
+}
+
+function analyzeShellCommand(command) {
+  const text = String(command || '').trim();
+  if (!text) return { risk: 'medium', reason: '空命令' };
+  for (const item of HIGH_RISK_PATTERNS) {
+    if (item.re.test(text)) return { risk: 'high', reason: item.reason, blocked: true };
+  }
+  if (isReadOnlyCommand(text)) return { risk: 'read', reason: '只读查询命令' };
+  return { risk: 'medium', reason: '会改变远程状态的命令' };
+}
+
+function summarizeAction(name, args) {
+  const a = args && typeof args === 'object' ? args : {};
+  switch (name) {
+    case 'ssh_exec':
+      return `执行命令：${truncateSummary(redactString(String(a.command || '')))}`;
+    case 'ssh_system_status':
+      return '读取远程系统状态';
+    case 'ssh_list_processes':
+      return '查看远程进程列表';
+    case 'observe_terminal':
+      return '读取 SSH 终端最近输出';
+    case 'sftp_list':
+      return `列出远程目录：${a.path || '~'}`;
+    case 'sftp_read':
+      return `读取远程文件：${a.path || ''}`;
+    case 'sftp_write':
+      return `写入远程文件：${a.path || ''}（${String(a.content || '').length} 字符${a.append ? '，追加' : ''}）`;
+    case 'sftp_upload':
+      return `上传本地文件：${a.localPath || ''} → ${a.remotePath || ''}`;
+    case 'sftp_download':
+      return `下载远程文件：${a.remotePath || ''} → ${a.localPath || '（默认下载目录）'}`;
+    case 'gui_screenshot':
+      return '截取远程桌面画面';
+    case 'gui_move':
+      return `移动鼠标到 (${a.x}, ${a.y})`;
+    case 'gui_scroll':
+      return `在 (${a.x}, ${a.y}) 滚动 (${a.deltaX || 0}, ${a.deltaY || 0})`;
+    case 'gui_click':
+      return `${a.clickCount === 2 ? '双击' : '点击'} (${a.x}, ${a.y}) ${a.button || 'left'}`;
+    case 'gui_type':
+      return `输入文本：${truncateSummary(redactString(String(a.text || '')))}`;
+    case 'gui_key':
+      return `按下按键：${a.key || ''}`;
+    case 'gui_chord':
+      return `发送组合键：${Array.isArray(a.keys) ? a.keys.join('+') : ''}`;
+    case 'gui_clipboard_get':
+      return '读取远程剪贴板';
+    case 'gui_clipboard_set':
+      return `设置远程剪贴板：${truncateSummary(redactString(String(a.text || '')))}`;
+    case 'ui_snapshot':
+      return '获取远程 UI 自动化元素快照';
+    case 'locate_text':
+      return `在远程画面定位文本：${a.text || ''}`;
+    default:
+      return `调用工具 ${name}`;
+  }
+}
+
+function truncateSummary(text) {
+  const s = String(text || '');
+  return s.length > 160 ? `${s.slice(0, 157)}…` : s;
+}
+
+function canonicalize(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map((v) => canonicalize(v)).join(',')}]`;
+  const keys = Object.keys(value).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalize(value[k])}`).join(',')}}`;
+}
+
+function hashAction(name, args) {
+  const canonical = canonicalize({ tool: String(name || ''), args: args && typeof args === 'object' ? args : {} });
+  return crypto.createHash('sha256').update(canonical).digest('hex');
+}
+
+function evaluatePolicy(name, rawArgs, context = {}) {
+  const args = rawArgs && typeof rawArgs === 'object' ? rawArgs : {};
+  const mode = ['readonly', 'confirm', 'auto'].includes(context.safetyMode) ? context.safetyMode : 'confirm';
+  const baseRisk = TOOL_RISK[name] || 'medium';
+  let risk = baseRisk;
+  let blocked = false;
+  let reason = '';
+
+  if (baseRisk === 'high') {
+    blocked = true;
+    reason = '该工具属于高风险操作';
+  }
+
+  if (name === 'ssh_exec') {
+    const analyzed = analyzeShellCommand(args.command);
+    risk = analyzed.risk;
+    if (analyzed.blocked) {
+      blocked = true;
+      reason = analyzed.reason;
+    } else {
+      reason = analyzed.reason;
+    }
+  }
+
+  const remotePathTool = ['sftp_list', 'sftp_read', 'sftp_write', 'sftp_download'].includes(name);
+  const remotePath = remotePathTool ? String(args.path || args.remotePath || '') : '';
+  if (remotePath) {
+    if (isTraversalPath(remotePath)) {
+      blocked = true;
+      risk = 'high';
+      reason = '路径越界：远程路径不允许包含 ..';
+    } else if (isSensitiveRemotePath(remotePath) && name !== 'sftp_list') {
+      blocked = true;
+      risk = 'high';
+      reason = '禁止访问远程凭据或系统安全配置路径';
+    } else if (isSensitiveRemotePath(remotePath) && name === 'sftp_list') {
+      blocked = true;
+      risk = 'high';
+      reason = '禁止浏览远程凭据目录';
+    }
+  }
+
+  if (name === 'sftp_upload' || name === 'sftp_download') {
+    const localField = name === 'sftp_upload' ? args.localPath : args.localPath;
+    if (localField) {
+      const resolved = resolveLocalPath(localField, context.localRoots);
+      if (!resolved.ok) {
+        blocked = true;
+        risk = 'high';
+        reason = resolved.reason;
+      } else {
+        args.localPath = resolved.path;
+      }
+    } else if (name === 'sftp_download') {
+      // Destination defaults to Downloads/<name>; allowed.
+    }
+  }
+
+  if (name === 'sftp_write') {
+    const content = String(args.content || '');
+    if (content.length > 512 * 1024) {
+      blocked = true;
+      risk = 'high';
+      reason = '单次写入内容过大，请拆分或使用上传';
+    }
+  }
+
+  if (name === 'gui_chord' && Array.isArray(args.keys)) {
+    const lowered = args.keys.map((k) => String(k).toLowerCase());
+    if (lowered.includes('delete') || lowered.includes('ctrl+alt+del')) {
+      // Ctrl+Alt+Del is a system security screen; require confirmation even in auto.
+      risk = 'medium';
+    }
+  }
+
+  let requiresConfirm = false;
+  let allowed = true;
+  if (blocked) {
+    allowed = false;
+    requiresConfirm = false;
+  } else if (mode === 'readonly') {
+    if (risk !== 'read') {
+      allowed = false;
+      reason = `只读模式仅允许观察与查询操作：${summarizeAction(name, args)}`;
+    }
+  } else if (mode === 'confirm') {
+    requiresConfirm = risk !== 'read';
+  } else if (mode === 'auto') {
+    const whitelisted = (SAFE_AUTO_TOOLS.has(name) && (risk === 'read' || risk === 'low')) || (name === 'ssh_exec' && risk === 'read') || (name === 'sftp_read' && risk === 'read');
+    if (!whitelisted) {
+      allowed = false;
+      reason = `自动执行模式仅允许白名单内低风险动作：${summarizeAction(name, args)}`;
+    }
+  }
+
+  const redactedArgs = redactDeep(args);
+  return {
+    tool: name,
+    mode,
+    risk,
+    blocked,
+    allowed,
+    requiresConfirm,
+    reason,
+    summary: summarizeAction(name, redactedArgs),
+    args: redactedArgs,
+    actionHash: hashAction(name, args),
+  };
+}
+
+function createConfirmBinding(name, args) {
+  let clonedArgs = {};
+  try {
+    clonedArgs = JSON.parse(JSON.stringify(args && typeof args === 'object' ? args : {}));
+  } catch {
+    clonedArgs = {};
+  }
+  const action = { tool: String(name || ''), args: clonedArgs };
+  const actionHash = hashAction(action.tool, action.args);
+  return {
+    action,
+    actionHash,
+    verify(currentName, currentArgs) {
+      return hashAction(currentName, currentArgs) === actionHash;
+    },
+  };
+}
+
+module.exports = {
+  TOOL_RISK,
+  SAFE_AUTO_TOOLS,
+  READ_ONLY_COMMANDS,
+  isReadOnlyCommand,
+  analyzeShellCommand,
+  evaluatePolicy,
+  summarizeAction,
+  hashAction,
+  createConfirmBinding,
+  isTraversalPath,
+  isSensitiveRemotePath,
+  resolveLocalPath,
+  normalizeRemotePath,
+  defaultLocalRoots,
+};

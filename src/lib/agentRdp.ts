@@ -89,6 +89,7 @@ export class AgentRdpController {
   private nextMove: { x: number; y: number } | null = null;
   private resizeObserver: ResizeObserver | null = null;
   private cleanups: Array<() => void> = [];
+  private lastClipboard = '';
 
   constructor(options: AgentRdpOptions) {
     this.options = options;
@@ -172,7 +173,10 @@ export class AgentRdpController {
       }
       case 'clipboard_data': {
         const text = message.content && typeof message.content.text === 'string' ? message.content.text : '';
-        if (text) this.options.onClipboard(text);
+        if (text) {
+          this.lastClipboard = text;
+          this.options.onClipboard(text);
+        }
         break;
       }
       default:
@@ -397,7 +401,79 @@ export class AgentRdpController {
     if (pct !== null) this.options.onZoom(pct);
   }
 
+  private clampRemote(value: number, max: number): number {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return 0;
+    return Math.max(0, Math.min(Math.max(0, max - 1), Math.round(n)));
+  }
+
+  agentPointerMove(x: number, y: number) {
+    if (this.closed) return;
+    const px = this.clampRemote(x, this.viewportWidth || this.canvas.width || 1);
+    const py = this.clampRemote(y, this.viewportHeight || this.canvas.height || 1);
+    this.send({ type: 'input_mouse', eventType: 'mouseMoved', x: px, y: py });
+  }
+
+  agentClick(x: number, y: number, button = 'left', clickCount = 1) {
+    if (this.closed) return;
+    const px = this.clampRemote(x, this.viewportWidth || this.canvas.width || 1);
+    const py = this.clampRemote(y, this.viewportHeight || this.canvas.height || 1);
+    const btn = button === 'right' ? 'right' : button === 'middle' ? 'middle' : 'left';
+    this.send({ type: 'input_mouse', eventType: 'mouseMoved', x: px, y: py });
+    const times = clickCount === 2 ? 2 : 1;
+    for (let i = 0; i < times; i += 1) {
+      this.send({ type: 'input_mouse', eventType: 'mousePressed', x: px, y: py, button: btn });
+      this.send({ type: 'input_mouse', eventType: 'mouseReleased', x: px, y: py, button: btn });
+    }
+  }
+
+  agentWheel(x: number, y: number, deltaX: number, deltaY: number) {
+    if (this.closed) return;
+    const px = this.clampRemote(x, this.viewportWidth || this.canvas.width || 1);
+    const py = this.clampRemote(y, this.viewportHeight || this.canvas.height || 1);
+    this.send({
+      type: 'input_mouse',
+      eventType: 'mouseMoved',
+      x: px,
+      y: py,
+    });
+    this.send({
+      type: 'input_mouse',
+      eventType: 'mouseWheel',
+      x: px,
+      y: py,
+      deltaX: Math.max(-320, Math.min(320, Math.round(deltaX || 0))),
+      deltaY: Math.max(-320, Math.min(320, Math.round(deltaY || 0))),
+    });
+  }
+
+  agentType(text: string) {
+    if (this.closed) return;
+    for (const ch of Array.from(String(text || ''))) {
+      if (ch === '\n' || ch === '\r') {
+        this.sendChord(['Enter']);
+      } else if (ch === '\t') {
+        this.sendChord(['Tab']);
+      } else if (ch === '\b') {
+        this.sendChord(['Backspace']);
+      } else {
+        this.send({ type: 'input_keyboard', eventType: 'char', text: ch });
+      }
+    }
+  }
+
+  agentChord(codes: string[]) {
+    if (this.closed) return;
+    const list = (Array.isArray(codes) ? codes : []).filter(Boolean);
+    if (list.length) this.sendChord(list);
+  }
+
+  agentClipboardGet(): string {
+    return this.lastClipboard;
+  }
+
   sendClipboard(text: string) {
+    this.lastClipboard = String(text || '');
     this.send({ type: 'clipboard_set', text });
   }
 

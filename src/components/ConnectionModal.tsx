@@ -16,7 +16,7 @@ import {
   TriangleAlert,
   X,
 } from 'lucide-react';
-import type { Connection, ConnectionInput, ProbeResult, SecurityMode, Settings, ViewMode } from '../types';
+import type { Connection, ConnectionAgentSafetyMode, ConnectionInput, ProbeResult, SecurityMode, Settings, ViewMode } from '../types';
 import { Modal } from './Modal';
 import { errorMessage, qualityPresetLabel } from '../lib/format';
 
@@ -82,6 +82,7 @@ interface FormState {
   monitorPassword: string;
   securityMode: SecurityMode;
   caCertPath: string;
+  agentSafetyMode: ConnectionAgentSafetyMode;
 }
 
 function buildInitial(
@@ -144,6 +145,7 @@ function buildInitial(
       monitorPassword: '',
       securityMode: editing.securityMode === 'x509plain' ? 'x509plain' : 'auto',
       caCertPath: editing.caCertPath || '',
+      agentSafetyMode: editing.agentSafetyMode || 'inherit',
     };
   }
   return {
@@ -197,6 +199,7 @@ function buildInitial(
     monitorPassword: '',
     securityMode: 'auto',
     caCertPath: '',
+    agentSafetyMode: 'inherit',
   };
 }
 
@@ -457,6 +460,7 @@ export function ConnectionModal({
               },
         securityMode: form.protocol === 'vnc' ? form.securityMode : 'auto',
         caCertPath: form.protocol === 'vnc' && form.securityMode === 'x509plain' ? form.caCertPath.trim() : '',
+        agentSafetyMode: form.agentSafetyMode,
         password: form.clearPassword ? undefined : form.password || undefined,
         clearPassword: form.clearPassword || undefined,
       };
@@ -1085,6 +1089,34 @@ export function ConnectionModal({
                 </div>
               </div>
               )}
+              <div className="field form-span-2">
+                <span className="field-label">
+                  Agent 安全模式
+                  <span className="field-inline-value">仅覆盖此连接的远程会话 Agent</span>
+                </span>
+                <div className="segmented agent-safety-segmented">
+                  {(
+                    [
+                      ['inherit', '跟随全局'],
+                      ['readonly', '只读'],
+                      ['confirm', '逐步确认'],
+                      ['auto', '自动执行'],
+                    ] as [ConnectionAgentSafetyMode, string][]
+                  ).map(([mode, label]) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      className={form.agentSafetyMode === mode ? 'active' : ''}
+                      onClick={() => set('agentSafetyMode', mode)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <p className="field-hint">
+                  只读仅观察；逐步确认会为每个改变远程状态的动作弹出确认；自动执行只放行白名单内低风险动作，高危操作始终拦截。
+                </p>
+              </div>
               {form.protocol === 'vnc' && (
               <div className="field">
                 <span className="field-label">
