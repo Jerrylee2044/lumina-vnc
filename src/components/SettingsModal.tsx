@@ -127,8 +127,8 @@ export function SettingsModal({
           <div className="settings-version">
             <img src="./icon.png" alt="" />
             <div>
-              <strong>Lumina VNC</strong>
-              <span>版本 {appInfo?.version || '1.0.1'}</span>
+              <strong>Lumina</strong>
+              <span>版本 {appInfo?.version || '—'}</span>
             </div>
           </div>
         </nav>
@@ -286,7 +286,7 @@ export function SettingsModal({
                   checked={settings.defaultShared}
                   onChange={(v) => onSave({ defaultShared: v })}
                   title="默认共享会话"
-                  desc="新连接默认不会断开会话中的其他 VNC 客户端。"
+                  desc="新连接默认允许其他客户端同时查看，不会把已有用户踢下线。"
                 />
                 <Switch
                   checked={settings.defaultViewOnly}
@@ -460,7 +460,7 @@ export function SettingsModal({
                   <span>
                     当前后端：<code>{appInfo?.secretBackend || 'unknown'}</code>
                     {appInfo?.secretSecure
-                      ? ' · 保存的 VNC 密码通过操作系统密钥环加密，导出配置不会包含密码。'
+                      ? ' · 保存的密码与私钥口令通过操作系统密钥环加密，导出配置不会包含密码。'
                       : ' · 建议安装并解锁 GNOME Keyring / KWallet 后重新保存密码。'}
                   </span>
                 </div>
@@ -468,8 +468,8 @@ export function SettingsModal({
 
               <div className="about-grid">
                 <div>
-                  <span>Lumina VNC</span>
-                  <strong>v{appInfo?.version || '1.0.1'}</strong>
+                  <span>Lumina</span>
+                  <strong>v{appInfo?.version || '—'}</strong>
                 </div>
                 <div>
                   <span>Electron</span>
@@ -480,8 +480,8 @@ export function SettingsModal({
                   <strong>{appInfo?.chrome || '—'}</strong>
                 </div>
                 <div>
-                  <span>noVNC</span>
-                  <strong>1.7.0</strong>
+                  <span>支持协议</span>
+                  <strong>VNC · RDP · SSH</strong>
                 </div>
               </div>
             </>
@@ -490,7 +490,7 @@ export function SettingsModal({
       </div>
 
       <div className="modal-foot">
-        <span className="modal-foot-note">Lumina VNC · 现代远程桌面客户端</span>
+        <span className="modal-foot-note">Lumina · 一体化远程连接与终端工具</span>
         <div className="modal-foot-spacer" />
         <button className="btn btn-primary" onClick={onClose}>
           完成

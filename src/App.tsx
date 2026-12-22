@@ -597,7 +597,7 @@ export default function App() {
         id: 'cmd-new',
         group: '操作',
         title: '新建连接',
-        subtitle: '添加一台 VNC 主机',
+        subtitle: '添加 VNC / RDP / SSH 主机',
         icon: <Plus size={15} />,
         shortcut: ['Ctrl', 'N'],
         keywords: 'new connection create add',
@@ -606,8 +606,8 @@ export default function App() {
       {
         id: 'cmd-provision',
         group: '操作',
-        title: '初始化远程桌面（SSH 自动部署）',
-        subtitle: '提供 SSH 账号密码，自动安装并配置 VNC Server',
+        title: '初始化远程桌面（VNC 自动部署）',
+        subtitle: '通过 SSH 自动安装并配置 Linux 主机上的 VNC 桌面',
         icon: <Rocket size={15} />,
         keywords: 'provision init deploy ssh install vnc 初始化 部署 安装',
         run: () => setModal({ type: 'provision' }),
@@ -786,8 +786,8 @@ export default function App() {
         <div className="boot-aurora boot-aurora-a" />
         <div className="boot-aurora boot-aurora-b" />
         <div className="boot-card">
-          <img src="./icon.png" alt="Lumina VNC" />
-          <div className="boot-title">Lumina VNC</div>
+          <img src="./icon.png" alt="Lumina" />
+          <div className="boot-title">Lumina</div>
           <div className="boot-sub">正在准备你的远程工作台…</div>
         </div>
       </div>

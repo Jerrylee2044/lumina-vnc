@@ -651,13 +651,13 @@ class Store {
   async exportData(win) {
     const stamp = new Date().toISOString().slice(0, 10);
     const result = await dialog.showSaveDialog(win, {
-      title: '导出 Lumina VNC 配置',
+      title: '导出 Lumina 配置',
       defaultPath: path.join(app.getPath('documents'), `lumina-vnc-backup-${stamp}.json`),
       filters: [{ name: 'JSON 配置文件', extensions: ['json'] }],
     });
     if (result.canceled || !result.filePath) return { saved: false };
     const payload = {
-      app: 'Lumina VNC',
+      app: 'Lumina',
       version: 1,
       exportedAt: new Date().toISOString(),
       note: '出于安全考虑，导出的文件不包含已保存的密码。',

@@ -1,8 +1,8 @@
 {
   "name": "lumina-vnc",
   "productName": "Lumina VNC",
-  "version": "1.2.1",
-  "description": "Lumina VNC — 精致、功能完整的现代 VNC 远程桌面客户端",
+  "version": "1.2.2",
+  "description": "Lumina — 一体化远程连接与终端工具（VNC / RDP / SSH / SFTP）",
   "main": "electron/main.cjs",
   "author": "Lumina",
   "license": "MIT",
@@ -80,13 +80,13 @@
       "category": "Network",
       "icon": "build/icon.png",
       "executableName": "lumina-vnc",
-      "synopsis": "精致、功能完整的现代 VNC 远程桌面客户端",
-      "description": "Lumina VNC 是一款基于 Electron、React 与 noVNC 的现代 VNC 客户端，支持多标签会话、X509Plain/TLS、SSH 隧道、SFTP 文件浏览、远程资源监控、画质调节、剪贴板同步、截图与 WebM 录制。",
+      "synopsis": "一体化远程连接与终端工具（VNC / RDP / SSH）",
+      "description": "Lumina 是一款基于 Electron、React 与 noVNC 的一体化远程连接与终端工具，支持 VNC、RDP、SSH 交互式终端、SFTP 文件浏览、跳板机、远程资源监控、多标签会话、剪贴板同步、截图与录屏。",
       "desktop": {
         "entry": {
-          "Name": "Lumina VNC",
-          "Comment": "现代 VNC 远程桌面客户端",
-          "Categories": "Network;RemoteAccess;",
+          "Name": "Lumina",
+          "Comment": "一体化远程连接与终端工具（VNC / RDP / SSH）",
+          "Categories": "Network;RemoteAccess;TerminalEmulator;",
           "StartupWMClass": "lumina-vnc"
         }
       },
@@ -123,7 +123,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Lumina VNC",
+      "shortcutName": "Lumina",
       "uninstallDisplayName": "Lumina VNC ${version}",
       "artifactName": "Lumina-VNC-Setup-${version}-${arch}.${ext}",
       "deleteAppDataOnUninstall": false

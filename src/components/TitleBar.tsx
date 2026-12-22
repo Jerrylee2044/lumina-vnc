@@ -34,7 +34,7 @@ export function TitleBar({ activeSession, onGoHome, onOpenCommand }: TitleBarPro
         <button className="brand-home" onClick={onGoHome} data-tooltip="返回工作台">
           <img src="./icon.png" alt="" className="titlebar-logo" draggable={false} />
           <span className="brand-name">Lumina</span>
-          <span className="brand-pill">VNC</span>
+          <span className="brand-pill">REMOTE</span>
         </button>
       </div>
 

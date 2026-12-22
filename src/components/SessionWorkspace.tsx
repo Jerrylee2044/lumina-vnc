@@ -2358,7 +2358,7 @@ export function SessionWorkspace({
                       ? '会话已断开'
                       : session.protocol === 'ssh'
                         ? '无法连接到 SSH 终端'
-                        : '无法连接到远程桌面'}
+                        : '无法连接到远程会话'}
                   </h3>
                   <p className="stage-message-desc">{session.error || '连接已断开，你可以重新连接。'}</p>
                   {session.protocol === 'vnc' && session.securityMode === 'auto' && !session.isDemo && (
@@ -2395,7 +2395,7 @@ export function SessionWorkspace({
                           ? '正在启动演示桌面…'
                           : session.protocol === 'ssh'
                             ? '正在连接 SSH 终端…'
-                            : '正在连接远程桌面…'}
+                            : '正在连接远程主机…'}
                   </h3>
                   <p className="stage-message-desc">
                     {session.error ||

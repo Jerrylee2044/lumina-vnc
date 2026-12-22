@@ -19,7 +19,7 @@ if pgrep -f "$DEST/lumina-vnc" >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "安装 Lumina VNC 到 $DEST …"
+echo "安装 Lumina 到 $DEST …"
 mkdir -p "$(dirname "$DEST")"
 rm -rf "$DEST.new" "$DEST.old"
 cp -a "$SRC" "$DEST.new"
@@ -43,17 +43,17 @@ cat > "$DESKTOP_DIR/lumina-vnc.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=Lumina VNC
-Name[zh_CN]=Lumina VNC 远程桌面
-GenericName=VNC Viewer
-GenericName[zh_CN]=VNC 客户端
-Comment=精致、功能完整的现代 VNC 远程桌面客户端
-Comment[zh_CN]=精致、功能完整的现代 VNC 远程桌面客户端
+Name=Lumina
+Name[zh_CN]=Lumina 远程连接与终端
+GenericName=Remote Connection & Terminal
+GenericName[zh_CN]=远程连接与终端工具
+Comment=一体化远程连接与终端工具（VNC / RDP / SSH）
+Comment[zh_CN]=一体化远程连接与终端工具（VNC / RDP / SSH）
 Exec=$DEST/lumina-vnc %u
 Icon=lumina-vnc
 Terminal=false
 Categories=Network;RemoteAccess;
-Keywords=VNC;remote;desktop;远程;桌面;
+Keywords=VNC;RDP;SSH;SFTP;remote;desktop;terminal;远程;桌面;终端;
 MimeType=x-scheme-handler/vnc;
 StartupNotify=true
 StartupWMClass=lumina-vnc
@@ -68,5 +68,5 @@ fi
 
 echo "安装完成。"
 echo "  • 命令行启动：lumina-vnc"
-echo "  • 应用菜单：搜索 “Lumina VNC”"
+echo "  • 应用菜单：搜索 “Lumina”"
 echo "  • 快速连接示例：lumina-vnc 192.168.1.20:5900"

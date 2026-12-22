@@ -69,13 +69,13 @@ function filterTitle(filter: LibraryFilter, search: string): { title: string; su
   if (search.trim()) return { title: `搜索 “${search.trim()}”`, subtitle: '在已保存的连接中查找' };
   switch (filter.kind) {
     case 'favorites':
-      return { title: '收藏的连接', subtitle: '你标记为常用或重要的远程主机' };
+      return { title: '收藏的连接', subtitle: '你标记为常用或重要的远程主机与终端' };
     case 'recent':
       return { title: '最近使用', subtitle: '按最近一次连接时间排序' };
     case 'group':
-      return { title: filter.group, subtitle: '分组内的远程主机' };
+      return { title: filter.group, subtitle: '分组内的远程主机与终端' };
     default:
-      return { title: '全部连接', subtitle: '所有已保存的远程桌面与服务器' };
+      return { title: '全部连接', subtitle: '所有已保存的远程桌面、服务器与 SSH 终端' };
   }
 }
 
@@ -141,7 +141,7 @@ export function HomeView({
           </button>
           <span className="home-crumb">工作台</span>
           <span className="home-crumb-sep">/</span>
-          <span className="home-crumb-current">远程连接</span>
+          <span className="home-crumb-current">连接与终端</span>
         </div>
         <div className="home-topbar-right">
           <button className="btn btn-ghost btn-sm" onClick={onProvision}>
@@ -168,15 +168,15 @@ export function HomeView({
             <div className="hero-copy">
               <div className="hero-eyebrow">
                 <span className="eyebrow-dot" />
-                LUMINA REMOTE DESKTOP
+                LUMINA · UNIFIED REMOTE
               </div>
               <h1 className="hero-title">
                 {greeting()}，欢迎回来
                 <br />
-                <span className="gradient-text">远程桌面，优雅而至。</span>
+                <span className="gradient-text">远程连接与终端，优雅而至。</span>
               </h1>
               <p className="hero-sub">
-                高性能 VNC 客户端 · 多标签会话 · SSH 隧道 · 画质调节 · 会话录制，一切尽在掌握。
+                一体化远程连接工具 · VNC / RDP / SSH · 多标签会话 · SFTP · 跳板机 · 会话录制，一切尽在掌握。
               </p>
 
               <form className="quick-connect" onSubmit={submitQuick}>
@@ -188,7 +188,7 @@ export function HomeView({
                       setQuick(e.target.value);
                       if (quickError) setQuickError('');
                     }}
-                    placeholder="输入 主机:端口 或 user@主机，例如 192.168.1.20:5901"
+                    placeholder="输入 主机:端口、user@主机 或 ssh://user@host:22，例如 192.168.1.20:5901"
                     spellCheck={false}
                     autoComplete="off"
                   />
@@ -273,7 +273,7 @@ export function HomeView({
               </span>
               <div>
                 <strong>{favoriteCount}</strong>
-                <span>收藏主机</span>
+                <span>收藏连接</span>
               </div>
             </div>
             <div className="home-stat">
@@ -322,7 +322,7 @@ export function HomeView({
                   </div>
                   <h3>开始你的第一段远程连接</h3>
                   <p>
-                    添加一台 VNC 主机并保存，或者先打开内置演示桌面，体验缩放、画质调节、截图、录制与剪贴板同步。
+                    添加一台 VNC、RDP 或 SSH 主机并保存，或者先打开内置演示桌面，体验多协议连接、缩放、截图、录制与剪贴板同步。
                   </p>
                   <div className="empty-actions">
                     <button className="btn btn-primary" onClick={onNewConnection}>
@@ -555,7 +555,7 @@ export function HomeView({
                     <Terminal size={14} />
                     <div>
                       <strong>本地代理</strong>
-                      <span>VNC 流量仅通过 127.0.0.1 随机端口转发，不暴露到局域网</span>
+                      <span>远程流量通过本机回环代理或加密隧道传输，不暴露到局域网</span>
                     </div>
                   </div>
                 </div>
@@ -567,11 +567,11 @@ export function HomeView({
           </div>
 
           <footer className="home-footer">
-            <span>Lumina VNC {appInfo?.version || '1.0.1'}</span>
+            <span>Lumina {appInfo?.version || '1.2.2'}</span>
             <span>·</span>
             <span>Electron {appInfo?.electron || '—'}</span>
             <span>·</span>
-            <span>基于 noVNC 1.7 构建</span>
+            <span>VNC · RDP · SSH · SFTP 一体化远程终端</span>
           </footer>
         </div>
       </div>

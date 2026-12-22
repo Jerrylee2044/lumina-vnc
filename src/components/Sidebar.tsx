@@ -127,7 +127,7 @@ export function Sidebar({
           </button>
           <button className="provision-btn" onClick={onProvision}>
             <Rocket size={15} />
-            一键初始化 VNC
+            初始化远程桌面
           </button>
           <div className="sidebar-mode-tabs" role="tablist" aria-label="侧栏功能">
             <button

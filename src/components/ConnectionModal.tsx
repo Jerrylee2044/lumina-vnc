@@ -1266,7 +1266,7 @@ export function ConnectionModal({
                 <p className="field-hint form-span-2">
                   {form.sshAuthMode === 'key'
                     ? '密钥模式通过系统 OpenSSH 客户端（BatchMode）建立隧道，支持密钥文件或 ssh-agent，不支持交互式密码。'
-                    : '密码模式由应用内 SSH 客户端建立隧道；SSH 密码会与 VNC 密码一样加密保存在本地，仅用于本机转发连接。'}
+                    : '密码模式由应用内 SSH 客户端建立隧道；SSH 密码会与其他凭据一样加密保存在本地，仅用于本机转发连接。'}
                 </p>
               </div>
             )}

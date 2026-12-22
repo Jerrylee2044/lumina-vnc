@@ -105,7 +105,7 @@ function createWindow() {
     show: false,
     frame: false,
     backgroundColor: '#06070d',
-    title: 'Lumina VNC',
+    title: 'Lumina — 远程连接与终端',
     icon: path.join(__dirname, 'assets', 'icon-256.png'),
     autoHideMenuBar: true,
     webPreferences: {
@@ -164,7 +164,7 @@ function registerIpc() {
   register('app:info', () => {
     const secret = store.secretBackend();
     return {
-      name: 'Lumina VNC',
+      name: 'Lumina',
       version: app.getVersion(),
       electron: process.versions.electron,
       chrome: process.versions.chrome,
