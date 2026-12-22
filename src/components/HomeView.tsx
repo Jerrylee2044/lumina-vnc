@@ -66,16 +66,16 @@ interface HomeViewProps {
 }
 
 function filterTitle(filter: LibraryFilter, search: string): { title: string; subtitle: string } {
-  if (search.trim()) return { title: `搜索 “${search.trim()}”`, subtitle: '在已保存的连接中查找' };
+  if (search.trim()) return { title: `搜索 “${search.trim()}”`, subtitle: '在已保存的连接中，细寻那一处' };
   switch (filter.kind) {
     case 'favorites':
-      return { title: '收藏的连接', subtitle: '你标记为常用或重要的远程主机与终端' };
+      return { title: '收藏的连接', subtitle: '把常去的地方，安放在这里' };
     case 'recent':
-      return { title: '最近使用', subtitle: '按最近一次连接时间排序' };
+      return { title: '最近使用', subtitle: '循着最近一次抵达的足迹' };
     case 'group':
-      return { title: filter.group, subtitle: '分组内的远程主机与终端' };
+      return { title: filter.group, subtitle: '同一处风景里的远方主机与终端' };
     default:
-      return { title: '全部连接', subtitle: '所有已保存的远程桌面、服务器与 SSH 终端' };
+      return { title: '全部连接', subtitle: '所有已保存的远程桌面、服务器与终端' };
   }
 }
 
@@ -168,15 +168,15 @@ export function HomeView({
             <div className="hero-copy">
               <div className="hero-eyebrow">
                 <span className="eyebrow-dot" />
-                LUMINA · UNIFIED REMOTE
+                LUMINA · 远程工作空间
               </div>
               <h1 className="hero-title">
                 {greeting()}，欢迎回来
                 <br />
-                <span className="gradient-text">远程连接与终端，优雅而至。</span>
+                <span className="gradient-text">与远方相连，优雅而从容。</span>
               </h1>
               <p className="hero-sub">
-                一体化远程连接工具 · VNC / RDP / SSH · 多标签会话 · SFTP · 跳板机 · 会话录制，一切尽在掌握。
+                VNC、RDP、SSH 与 SFTP，融于一处。多标签会话、跳板机、远程监控与会话录制，静谧而强大。
               </p>
 
               <form className="quick-connect" onSubmit={submitQuick}>
@@ -188,7 +188,7 @@ export function HomeView({
                       setQuick(e.target.value);
                       if (quickError) setQuickError('');
                     }}
-                    placeholder="输入 主机:端口、user@主机 或 ssh://user@host:22，例如 192.168.1.20:5901"
+                    placeholder="输入 主机:端口、user@主机 或 ssh://user@host:22"
                     spellCheck={false}
                     autoComplete="off"
                   />
@@ -227,7 +227,7 @@ export function HomeView({
                     <i />
                     <i />
                   </span>
-                  <span>demo.lumina · 实时画面预览</span>
+                  <span>demo.lumina · 实时画面掠影</span>
                   <span className="hero-shot-live">
                     <span className="status-dot connected" /> LIVE
                   </span>
@@ -241,8 +241,8 @@ export function HomeView({
                   <Wifi size={14} />
                 </span>
                 <div>
-                  <strong>即时响应</strong>
-                  <span>本地代理 · 低延迟</span>
+                  <strong>顷刻响应</strong>
+                  <span>本地代理 · 细腻低延迟</span>
                 </div>
               </div>
               <div className="hero-float hero-float-2">
@@ -250,8 +250,8 @@ export function HomeView({
                   <ShieldCheck size={14} />
                 </span>
                 <div>
-                  <strong>安全连接</strong>
-                  <span>SSH 隧道 · 加密凭据</span>
+                  <strong>安然连接</strong>
+                  <span>加密隧道 · 密钥守护</span>
                 </div>
               </div>
             </div>
@@ -320,9 +320,9 @@ export function HomeView({
                       <MonitorSmartphone size={34} />
                     </div>
                   </div>
-                  <h3>开始你的第一段远程连接</h3>
+                  <h3>从第一台主机开始，连接远方</h3>
                   <p>
-                    添加一台 VNC、RDP 或 SSH 主机并保存，或者先打开内置演示桌面，体验多协议连接、缩放、截图、录制与剪贴板同步。
+                    为 VNC、RDP 或 SSH 主机留一处位置；也可先走进内置演示桌面，感受多协议连接的轻盈与从容。
                   </p>
                   <div className="empty-actions">
                     <button className="btn btn-primary" onClick={onNewConnection}>
@@ -345,7 +345,7 @@ export function HomeView({
                     <MoreHorizontal size={28} />
                   </div>
                   <h3>没有找到匹配的连接</h3>
-                  <p>试试更换搜索关键词，或者切换左侧的资料库筛选。</p>
+                  <p>换一组关键词，或轻点左侧分类，它或许就在别处。</p>
                   <div className="empty-actions">
                     <button className="btn" onClick={onResetFilters}>
                       重置筛选条件
@@ -454,7 +454,7 @@ export function HomeView({
                   </div>
                   {history.length === 0 ? (
                     <div className="side-empty">
-                      <p>连接记录会显示在这里。开始一次远程会话后，可以随时回顾连接时间与状态。</p>
+                      <p>每一次连接，都会被温柔记下。完成一次会话后，时间与状态会在这里静静呈现。</p>
                     </div>
                   ) : (
                     <div className="history-list">
@@ -543,19 +543,19 @@ export function HomeView({
                   <div className="security-row">
                     <KeyRound size={14} />
                     <div>
-                      <strong>凭据存储后端</strong>
+                      <strong>凭据安放</strong>
                       <span>
                         {appInfo?.secretSecure
-                          ? `系统密钥环（${appInfo?.secretBackend || 'safe'}）`
-                          : '未检测到系统密钥环，密码将以基础混淆方式保存'}
+                          ? `系统密钥环（${appInfo?.secretBackend || 'safe'}）· 密码与口令安然加密`
+                          : '未检测到系统密钥环，凭据暂以基础方式守护'}
                       </span>
                     </div>
                   </div>
                   <div className="security-row">
                     <Terminal size={14} />
                     <div>
-                      <strong>本地代理</strong>
-                      <span>远程流量通过本机回环代理或加密隧道传输，不暴露到局域网</span>
+                      <strong>回环代理</strong>
+                      <span>远程流量经由本机回环代理或加密隧道流转，不暴露于局域网</span>
                     </div>
                   </div>
                 </div>
@@ -567,11 +567,11 @@ export function HomeView({
           </div>
 
           <footer className="home-footer">
-            <span>Lumina {appInfo?.version || '1.2.2'}</span>
+            <span>Lumina {appInfo?.version || '1.2.3'}</span>
             <span>·</span>
             <span>Electron {appInfo?.electron || '—'}</span>
             <span>·</span>
-            <span>VNC · RDP · SSH · SFTP 一体化远程终端</span>
+            <span>VNC · RDP · SSH · SFTP · 连接远方，优雅而至</span>
           </footer>
         </div>
       </div>

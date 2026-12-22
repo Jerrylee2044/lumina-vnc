@@ -479,7 +479,7 @@ export function ConnectionModal({
           </div>
           <div className="modal-head-copy">
             <h2 id="connection-modal-title">{editing ? '编辑连接' : '新建连接'}</h2>
-            <p>{editing ? '修改连接参数与会话偏好，保存后立即生效。' : '保存一台远程 VNC、RDP（Windows）或 SSH 主机，随时一键连接。'}</p>
+            <p>{editing ? '细调连接参数与偏好，保存后即刻生效。' : '为远方的主机留一处位置——VNC、RDP 或 SSH，皆可一键抵达。'}</p>
           </div>
           <button
             type="button"
@@ -615,7 +615,7 @@ export function ConnectionModal({
                   className="textarea"
                   value={form.notes}
                   onChange={(e) => set('notes', e.target.value)}
-                  placeholder="记录用途、维护窗口或其他说明（可选）"
+                  placeholder="记下用途、维护窗口，或任何想留下的话（可选）"
                   rows={2}
                   maxLength={2000}
                 />
@@ -689,7 +689,7 @@ export function ConnectionModal({
               </label>
               <div className="field form-span-2 password-options">
                 <span className="field-hint">
-                  密码不会明文写入磁盘；如果系统密钥环不可用，将回退为本地基础保护，建议在“设置 → 数据与安全”中确认状态。
+                  密码不会以明文落盘；若系统密钥环暂不可用，将退守本地基础保护。可在「设置 → 数据与安全」查看状态。
                 </span>
                 {editing?.hasPassword && (
                   <label className="checkbox-inline">
@@ -802,7 +802,7 @@ export function ConnectionModal({
                   </div>
                 </div>
                 <p className="field-hint form-span-2">
-                  RDP 由内置 FreeRDP 引擎通过本地 Guacamole 代理渲染，支持 Windows 7/10/11/Server 的 NLA 与 TLS 登录。
+                  RDP 画面由内置引擎在本地悄然渲染，支持 Windows 7/10/11/Server 的 NLA 与 TLS 登录。
                 </p>
               </div>
             </section>
@@ -1053,7 +1053,7 @@ export function ConnectionModal({
                   </div>
                 )}
                 <p className="field-hint form-span-2">
-                  SSH 会话建立后会自动复用同一凭据连接左侧 SFTP 与右侧远程资源监控；首次连接需确认服务器主机指纹。
+                  SSH 会话建立后，同一份凭据会自然延伸至左侧 SFTP 与右侧资源监控；初次相遇，请确认主机指纹。
                 </p>
               </div>
             </section>
@@ -1297,8 +1297,8 @@ export function ConnectionModal({
             {!form.monitorEnabled && (
               <p className="field-hint">
                 {form.sshEnabled
-                  ? '当前已启用 SSH 隧道：会话连接后将自动复用该 SSH 连接采集远程资源，无需额外配置。'
-                  : '当前未启用 SSH 隧道：开启上方开关并填写 SSH 账号后，可在会话右侧查看远程资源占用。'}
+                  ? 'SSH 隧道已在侧：连接建立后，将自动复用这条加密通道采集远程资源，无需额外配置。'
+                  : '尚未架起 SSH 隧道：开启上方开关并填写 SSH 账号，即可在会话右侧静观远程资源。'}
               </p>
             )}
             {form.monitorEnabled && (

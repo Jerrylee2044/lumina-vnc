@@ -103,7 +103,7 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
             ref={inputRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="输入命令或搜索连接…"
+            placeholder="输入命令，或搜索一台主机…"
             spellCheck={false}
           />
           <button className="palette-esc" onClick={onClose} aria-label="关闭">

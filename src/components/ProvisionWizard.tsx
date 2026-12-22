@@ -231,7 +231,7 @@ export function ProvisionWizard({ existingGroups, onClose, onProvisioned, onConn
         </div>
         <div className="modal-head-copy">
           <h2>初始化远程桌面</h2>
-          <p>提供 SSH 账号与密码，自动安装并配置 VNC Server，完成后直接加入连接列表。</p>
+          <p>把 SSH 凭据交给我们，片刻之后，远方主机便会备好 VNC 桌面，并安然加入连接列表。</p>
         </div>
         <button className="icon-btn" onClick={handleClose} disabled={phase === 'running'} aria-label="关闭">
           <X size={18} />
@@ -444,7 +444,7 @@ export function ProvisionWizard({ existingGroups, onClose, onProvisioned, onConn
           <div className="modal-body provision-running-body">
             <div className="provision-progress-head">
               <div>
-                <strong>正在初始化远程桌面…</strong>
+                <strong>正在为远方备好桌面…</strong>
                 <span>
                   {username}@{host}:{sshPort} · 请勿关闭窗口或断开网络
                 </span>
@@ -547,7 +547,7 @@ export function ProvisionWizard({ existingGroups, onClose, onProvisioned, onConn
                 </button>
               </div>
               <p>
-                VNC Server 仅监听远程主机的 127.0.0.1，不会暴露到公网；本工具连接时会自动建立 SSH 隧道并使用该密码认证，
+                VNC Server 只在远端 127.0.0.1 上静候，不向公网显露；连接时，本工具会自动架起 SSH 隧道，并以这枚密码相认，
                 无需在云安全组或防火墙中开放 {result.vncPort} 端口。
               </p>
             </div>

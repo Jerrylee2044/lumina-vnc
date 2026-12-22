@@ -38,9 +38,9 @@ interface SettingsModalProps {
 type SettingsTab = 'appearance' | 'session' | 'experience' | 'data';
 
 const THEMES: { value: ThemeMode; label: string; desc: string; icon: typeof Sun }[] = [
-  { value: 'dark', label: '深邃夜幕', desc: '沉浸、专注的深色界面', icon: Moon },
-  { value: 'light', label: '晨光白昼', desc: '清爽通透的浅色界面', icon: Sun },
-  { value: 'system', label: '跟随系统', desc: '自动匹配系统外观', icon: Monitor },
+  { value: 'dark', label: '深邃夜幕', desc: '沉静深邃，适合专注的夜', icon: Moon },
+  { value: 'light', label: '晨光白昼', desc: '清透如晨，适合明朗的昼', icon: Sun },
+  { value: 'system', label: '跟随系统', desc: '随心而行，与系统同频', icon: Monitor },
 ];
 
 const ACCENTS: { value: AccentName; label: string; colors: string[] }[] = [
@@ -98,7 +98,7 @@ export function SettingsModal({
         </div>
         <div className="modal-head-copy">
           <h2>设置</h2>
-          <p>所有更改会立即生效并自动保存。</p>
+          <p>每一处调整都会即刻生效，并为你悄然保存。</p>
         </div>
         <button className="icon-btn" onClick={onClose} aria-label="关闭">
           <X size={18} />
@@ -203,7 +203,7 @@ export function SettingsModal({
                 })}
               </div>
               <p className="settings-note">
-                <Gem size={13} /> 主题与强调色会立即应用到工作台、弹窗与会话界面，并在下次启动时保持。
+                <Gem size={13} /> 主题与强调色会即刻铺展到工作台、弹窗与会话界面，并在下次启动时如约保留。
               </p>
             </>
           )}
@@ -286,25 +286,25 @@ export function SettingsModal({
                   checked={settings.defaultShared}
                   onChange={(v) => onSave({ defaultShared: v })}
                   title="默认共享会话"
-                  desc="新连接默认允许其他客户端同时查看，不会把已有用户踢下线。"
+                  desc="新会话默认允许其他客户端静静同看，不会惊扰已有连接。"
                 />
                 <Switch
                   checked={settings.defaultViewOnly}
                   onChange={(v) => onSave({ defaultViewOnly: v })}
                   title="默认仅查看"
-                  desc="新连接默认禁止键盘与鼠标输入。"
+                  desc="新会话默认收起键鼠输入，只作静观。"
                 />
                 <Switch
                   checked={settings.autoReconnect}
                   onChange={(v) => onSave({ autoReconnect: v })}
                   title="断线自动重连"
-                  desc="网络抖动或远程重启导致掉线时，自动尝试重新连接。"
+                  desc="网络微澜或远端重启时，会在背后轻声重连。"
                 />
                 {settings.autoReconnect && (
                   <div className="switch-row settings-inline-number">
                     <div className="switch-copy">
                       <div className="switch-title">最大重连次数</div>
-                      <div className="switch-desc">超过次数后停止重试，可在会话中手动重新连接。</div>
+                      <div className="switch-desc">超过此次数便不再打扰，你仍可在会话中亲手重连。</div>
                     </div>
                     <div className="stepper">
                       <button onClick={() => onSave({ autoReconnectAttempts: Math.max(1, settings.autoReconnectAttempts - 1) })}>
@@ -321,7 +321,7 @@ export function SettingsModal({
                   checked={settings.confirmCloseTabs}
                   onChange={(v) => onSave({ confirmCloseTabs: v })}
                   title="关闭已连接标签页时确认"
-                  desc="避免误触关闭按钮导致远程操作意外中断。"
+                  desc="为仍在进行的远程操作，留一道温柔的确认。"
                 />
               </div>
             </>
@@ -335,31 +335,31 @@ export function SettingsModal({
                   checked={settings.clipboardSync}
                   onChange={(v) => onSave({ clipboardSync: v })}
                   title="自动同步远程剪贴板到本机"
-                  desc="远程主机的文本剪贴板更新时，自动写入本机剪贴板并记录到会话剪贴板历史。"
+                  desc="远端复制文字时，让它悄然流入本机剪贴板，并留存在会话记忆中。"
                 />
                 <Switch
                   checked={settings.bellSound}
                   onChange={(v) => onSave({ bellSound: v })}
                   title="远程响铃提示音"
-                  desc="远程主机触发 Bell 时播放轻量提示音。"
+                  desc="远端响铃时，以一声轻响相告。"
                 />
                 <Switch
                   checked={settings.notifications}
                   onChange={(v) => onSave({ notifications: v })}
                   title="后台断线系统通知"
-                  desc="窗口不在前台时会话断开时，发送系统通知提醒。"
+                  desc="窗口退居幕后时，若会话断开，将由系统轻声提醒。"
                 />
                 <Switch
                   checked={settings.showRecent}
                   onChange={(v) => onSave({ showRecent: v })}
                   title="在工作台显示最近会话"
-                  desc="在主页右侧展示最近的连接历史与时长。"
+                  desc="在首页右侧铺开最近抵达的足迹与时长。"
                 />
                 <Switch
                   checked={settings.showDemoCard}
                   onChange={(v) => onSave({ showDemoCard: v })}
                   title="在侧栏显示演示桌面入口"
-                  desc="关闭侧栏左下角的“体验演示桌面”卡片；随时可从这里重新打开。"
+                  desc="收起侧栏左下角的演示卡片，亦可随时从这里重新请出。"
                 />
               </div>
               <div className="settings-section-title">演示桌面</div>
@@ -375,15 +375,15 @@ export function SettingsModal({
                 </span>
                 <span>
                   <strong>打开演示桌面</strong>
-                  <em>无需服务器，立即体验画面缩放、截图、录制与剪贴板等全部功能</em>
+                  <em>无需服务器，轻轻走进画面缩放、截图、录制与剪贴板的每一处细节</em>
                 </span>
               </button>
               <div className="settings-tip-card">
-                <strong>剪贴板使用小贴士</strong>
+                <strong>剪贴板 · 小笺</strong>
                 <p>
-                  在会话中按 <span className="kbd">Ctrl</span> <span className="kbd">Shift</span>{' '}
-                  <span className="kbd">V</span>（或点击工具栏的剪贴板按钮）可以把本机剪贴板内容发送到远程主机；
-                  远程主机复制文本时，若开启自动同步，会直接进入本机剪贴板。
+                  在会话中按下 <span className="kbd">Ctrl</span> <span className="kbd">Shift</span>{' '}
+                  <span className="kbd">V</span>，或轻点工具栏的剪贴板按钮，本机文字便会抵达远端；
+                  远端复制的内容，也会在开启同步后悄然落入本机剪贴板。
                 </p>
               </div>
             </>
@@ -399,7 +399,7 @@ export function SettingsModal({
                   </span>
                   <span>
                     <strong>导出配置</strong>
-                    <em>导出所有连接与设置为 JSON 文件（不包含密码）</em>
+                    <em>将连接与设置整理为 JSON 备份（不含密码与口令）</em>
                   </span>
                 </button>
                 <button className="data-action-card" onClick={onImport}>
@@ -408,14 +408,14 @@ export function SettingsModal({
                   </span>
                   <span>
                     <strong>导入配置</strong>
-                    <em>从备份文件合并连接，自动跳过重复项</em>
+                    <em>从备份中轻轻合并连接，重复项会自动略过</em>
                   </span>
                 </button>
               </div>
               <div className="data-row">
                 <div>
                   <strong>清空连接历史</strong>
-                  <span>删除所有最近会话记录与时长统计，不影响已保存的连接。</span>
+                  <span>拭去最近会话的足迹与时长，已保存的连接安然无恙。</span>
                 </div>
                 <button
                   className="btn btn-danger btn-sm"
@@ -460,8 +460,8 @@ export function SettingsModal({
                   <span>
                     当前后端：<code>{appInfo?.secretBackend || 'unknown'}</code>
                     {appInfo?.secretSecure
-                      ? ' · 保存的密码与私钥口令通过操作系统密钥环加密，导出配置不会包含密码。'
-                      : ' · 建议安装并解锁 GNOME Keyring / KWallet 后重新保存密码。'}
+                      ? ' · 密码与私钥口令由系统密钥环加密守护，导出的配置不携带任何秘密。'
+                      : ' · 建议启用 GNOME Keyring / KWallet 后重新保存凭据。'}
                   </span>
                 </div>
               </div>
@@ -490,7 +490,7 @@ export function SettingsModal({
       </div>
 
       <div className="modal-foot">
-        <span className="modal-foot-note">Lumina · 一体化远程连接与终端工具</span>
+        <span className="modal-foot-note">Lumina · 连接远方，优雅而至</span>
         <div className="modal-foot-spacer" />
         <button className="btn btn-primary" onClick={onClose}>
           完成

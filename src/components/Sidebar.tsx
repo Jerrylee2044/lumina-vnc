@@ -157,7 +157,7 @@ export function Sidebar({
             <input
               value={search}
               onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="搜索连接、主机、标签…"
+              placeholder="搜索连接、主机或标签…"
               spellCheck={false}
             />
             {search && (
@@ -237,7 +237,7 @@ export function Sidebar({
             </div>
             {visibleConnections.length === 0 ? (
               <div className="sidebar-empty">
-                {connections.length === 0 ? '还没有保存的连接，点击上方按钮创建第一个。' : '没有匹配的连接。'}
+                {connections.length === 0 ? '这里还很安静，点击上方按钮，安放第一台主机。' : '没有寻到相符的连接。'}
               </div>
             ) : (
               visibleConnections.map((conn) => (
@@ -277,7 +277,7 @@ export function Sidebar({
                 </span>
                 <span className="sidebar-demo-copy">
                   <span className="sidebar-demo-title">体验演示桌面</span>
-                  <span className="sidebar-demo-desc">无需服务器，立即探索全部功能</span>
+                  <span className="sidebar-demo-desc">无需服务器，即可漫步全部功能</span>
                 </span>
                 <MonitorPlay size={15} style={{ color: 'var(--accent-1)' }} />
               </button>

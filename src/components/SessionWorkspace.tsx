@@ -2576,7 +2576,7 @@ export function SessionWorkspace({
                 {!collapsedSections.resources && (
                   <div className="sp-tree">
                     {session.protocol === 'rdp' ? (
-                      <div className="sp-resource-hint">RDP 会话暂不提供实时流量与 Linux 主机资源监控。</div>
+                      <div className="sp-resource-hint">RDP 会话暂不提供实时流量与 Linux 主机资源监控，愿眼前画面足够清晰。</div>
                     ) : (
                     <>
                     {session.protocol === 'vnc' && (
@@ -2867,15 +2867,15 @@ export function SessionWorkspace({
                 <ul>
                   {session.protocol === 'ssh' ? (
                     <>
-                      <li>点击终端即可输入；工具栏支持搜索、复制粘贴、字号缩放、录制与导出。</li>
-                      <li>开启“同步输入”后，键盘输入会发送到所有已连接的 SSH 终端标签。</li>
-                      <li>终端录制保存为 asciinema <code>.cast</code> 文件。</li>
+                      <li>轻点终端即可输入；搜索、复制、字号、录制与导出，皆在工具栏一隅。</li>
+                      <li>开启「同步输入」，一次敲击便会传向所有已连接的 SSH 终端。</li>
+                      <li>终端录制将沉淀为 asciinema <code>.cast</code> 文件，随时重温。</li>
                     </>
                   ) : (
                     <>
-                      <li>点击画面即可让键盘输入发送到远程主机。</li>
-                      <li>在“原始比例”或自定义缩放下，可滚动画面查看超出区域。</li>
-                      <li>录制会保存为 WebM 文件，包含完整分辨率画面。</li>
+                      <li>轻点画面，键鼠输入便会抵达远端。</li>
+                      <li>在原始比例或自定义缩放下，可缓缓滚动，遍览超出画面的部分。</li>
+                      <li>录制将化作 WebM 影像，收下完整分辨率的每一帧。</li>
                     </>
                   )}
                 </ul>

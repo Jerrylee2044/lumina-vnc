@@ -597,7 +597,7 @@ export default function App() {
         id: 'cmd-new',
         group: '操作',
         title: '新建连接',
-        subtitle: '添加 VNC / RDP / SSH 主机',
+        subtitle: '为下一台主机，留一个入口',
         icon: <Plus size={15} />,
         shortcut: ['Ctrl', 'N'],
         keywords: 'new connection create add',
@@ -607,7 +607,7 @@ export default function App() {
         id: 'cmd-provision',
         group: '操作',
         title: '初始化远程桌面（VNC 自动部署）',
-        subtitle: '通过 SSH 自动安装并配置 Linux 主机上的 VNC 桌面',
+        subtitle: '经由 SSH，为 Linux 主机备好 VNC 桌面',
         icon: <Rocket size={15} />,
         keywords: 'provision init deploy ssh install vnc 初始化 部署 安装',
         run: () => setModal({ type: 'provision' }),
@@ -616,7 +616,7 @@ export default function App() {
         id: 'cmd-demo',
         group: '操作',
         title: '打开演示桌面',
-        subtitle: '无需服务器，体验全部功能',
+        subtitle: '无需服务器，漫步全部功能',
         icon: <Sparkles size={15} />,
         keywords: 'demo 演示 体验',
         run: handleDemo,
@@ -625,7 +625,7 @@ export default function App() {
         id: 'cmd-settings',
         group: '操作',
         title: '打开设置',
-        subtitle: '外观、默认会话、数据与安全',
+        subtitle: '外观、会话、交互与安全',
         icon: <Settings size={15} />,
         shortcut: ['Ctrl', ','],
         keywords: 'settings preferences 设置',
@@ -644,7 +644,7 @@ export default function App() {
         id: 'cmd-import',
         group: '操作',
         title: '导入配置',
-        subtitle: '从 JSON 备份文件合并连接',
+        subtitle: '从 JSON 备份中合并连接',
         icon: <Upload size={15} />,
         keywords: 'import 导入 恢复',
         run: handleImport,
@@ -653,7 +653,7 @@ export default function App() {
         id: 'cmd-export',
         group: '操作',
         title: '导出配置',
-        subtitle: '导出连接与设置（不含密码）',
+        subtitle: '把连接与设置轻装成 JSON（不含密码）',
         icon: <Download size={15} />,
         keywords: 'export 导出 备份',
         run: handleExport,
@@ -788,7 +788,7 @@ export default function App() {
         <div className="boot-card">
           <img src="./icon.png" alt="Lumina" />
           <div className="boot-title">Lumina</div>
-          <div className="boot-sub">正在准备你的远程工作台…</div>
+          <div className="boot-sub">正在点亮你的远程工作台…</div>
         </div>
       </div>
     );
