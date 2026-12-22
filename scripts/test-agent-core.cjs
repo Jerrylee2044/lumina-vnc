@@ -48,20 +48,28 @@ async function main() {
     {
       const evalP = (name, args, mode, ctx = {}) =>
         evaluatePolicy(name, args, { safetyMode: mode, localRoots: [tmpDir], ...ctx });
-      const ro = evalP('ssh_exec', { command: 'df -h' }, 'readonly');
-      const roClick = evalP('gui_click', { x: 10, y: 10 }, 'readonly');
-      check('readonly mode allows read-only SSH queries and blocks input actions', ro.allowed && ro.risk === 'read' && !roClick.allowed, JSON.stringify({ ro: ro.allowed, roClick: roClick.allowed }));
+      const alwaysRead = evalP('ssh_exec', { command: 'df -h' }, 'always');
+      const alwaysClick = evalP('gui_click', { x: 10, y: 10 }, 'always');
+      const alwaysWrite = evalP('ssh_exec', { command: 'mkdir -p /tmp/lumina-test-dir' }, 'always');
+      const alwaysShot = evalP('gui_screenshot', {}, 'always');
+      check('always mode auto-allows read-only observations and asks for every state-changing action', alwaysRead.allowed && !alwaysRead.requiresConfirm && alwaysClick.allowed && alwaysClick.requiresConfirm && alwaysWrite.requiresConfirm && alwaysShot.allowed && !alwaysShot.requiresConfirm, JSON.stringify({ read: alwaysRead.requiresConfirm, click: alwaysClick.requiresConfirm, write: alwaysWrite.requiresConfirm }));
 
-      const confirmClick = evalP('gui_click', { x: 10, y: 10 }, 'confirm');
-      const confirmRead = evalP('gui_screenshot', {}, 'confirm');
-      const confirmWrite = evalP('ssh_exec', { command: 'mkdir -p /tmp/lumina-test-dir' }, 'confirm');
-      check('confirm mode requires confirmation for state-changing actions but not observations', confirmClick.requiresConfirm && confirmRead.allowed && !confirmRead.requiresConfirm && confirmWrite.requiresConfirm, JSON.stringify({ click: confirmClick.requiresConfirm, read: confirmRead.requiresConfirm, write: confirmWrite.requiresConfirm }));
+      const necClick = evalP('gui_click', { x: 10, y: 10 }, 'necessary');
+      const necType = evalP('gui_type', { text: 'hi' }, 'necessary');
+      const necKey = evalP('gui_key', { key: 'Enter' }, 'necessary');
+      const necWrite = evalP('ssh_exec', { command: 'mkdir -p /tmp/lumina-test-dir' }, 'necessary');
+      const necRead = evalP('ssh_exec', { command: 'ps aux | head' }, 'necessary');
+      check('necessary mode auto-allows low-risk UI actions and asks only for commands or sensitive actions', necClick.allowed && !necClick.requiresConfirm && necType.allowed && !necType.requiresConfirm && necKey.allowed && necKey.requiresConfirm && necWrite.allowed && necWrite.requiresConfirm && necRead.allowed && !necRead.requiresConfirm, JSON.stringify({ click: necClick.requiresConfirm, type: necType.requiresConfirm, key: necKey.requiresConfirm, write: necWrite.requiresConfirm, read: necRead.requiresConfirm }));
 
-      const autoClick = evalP('gui_click', { x: 10, y: 10 }, 'auto');
-      const autoWrite = evalP('ssh_exec', { command: 'mkdir -p /tmp/lumina-test-dir' }, 'auto');
-      const autoKey = evalP('gui_key', { key: 'Enter' }, 'auto');
-      const autoRead = evalP('ssh_exec', { command: 'ps aux | head' }, 'auto');
-      check('auto mode only allows whitelisted low-risk actions and read-only commands', autoClick.allowed && autoRead.allowed && !autoWrite.allowed && !autoKey.allowed, JSON.stringify({ click: autoClick.allowed, read: autoRead.allowed, write: autoWrite.allowed, key: autoKey.allowed }));
+      const fullClick = evalP('gui_click', { x: 10, y: 10 }, 'full');
+      const fullWrite = evalP('ssh_exec', { command: 'mkdir -p /tmp/lumina-test-dir' }, 'full');
+      const fullPy = evalP('ssh_exec', { command: 'python3 -V 2>&1; echo ---; ls /home/demo/Desktop' }, 'full');
+      const fullKey = evalP('gui_key', { key: 'Enter' }, 'full');
+      const fullRead = evalP('ssh_exec', { command: 'ps aux | head' }, 'full');
+      check('full mode auto-allows all non-high-risk actions including arbitrary read-only commands', fullClick.allowed && !fullClick.requiresConfirm && fullWrite.allowed && !fullWrite.requiresConfirm && fullPy.allowed && !fullPy.requiresConfirm && fullKey.allowed && !fullKey.requiresConfirm && fullRead.allowed, JSON.stringify({ click: fullClick.requiresConfirm, write: fullWrite.allowed, py: fullPy.allowed, key: fullKey.allowed }));
+
+      const legacyMap = [evalP('gui_click', { x: 10, y: 10 }, 'confirm'), evalP('gui_key', { key: 'Enter' }, 'auto'), evalP('gui_click', { x: 10, y: 10 }, 'readonly')];
+      check('legacy permission mode values map to the three new modes', legacyMap[0].mode === 'always' && legacyMap[1].mode === 'full' && legacyMap[2].mode === 'always' && legacyMap[0].requiresConfirm && legacyMap[1].allowed && legacyMap[2].requiresConfirm, JSON.stringify(legacyMap.map((r) => r.mode)));
 
       const dangerous = [
         ['rm -rf /', 'recursive delete'],
@@ -83,17 +91,17 @@ async function main() {
       let allBlocked = true;
       const missed = [];
       for (const [cmd, label] of dangerous) {
-        const res = evalP('ssh_exec', { command: cmd }, 'confirm');
+        const res = evalP('ssh_exec', { command: cmd }, 'full');
         if (!res.blocked || res.allowed) {
           allBlocked = false;
           missed.push(`${label}:${cmd}`);
         }
       }
-      check('high-risk command classifier blocks destructive/system/credential operations', allBlocked, missed.join(' | '));
+      check('high-risk classifier blocks destructive/system/credential operations even in full mode', allBlocked, missed.join(' | '));
 
-      const traversal = evalP('sftp_read', { path: '/home/user/../../etc/shadow' }, 'confirm');
-      const outsideLocal = evalP('sftp_upload', { localPath: '/etc/passwd', remotePath: '/tmp/passwd' }, 'confirm');
-      const insideLocal = evalP('sftp_upload', { localPath: path.join(tmpDir, 'allowed.txt'), remotePath: '/tmp/allowed.txt' }, 'confirm');
+      const traversal = evalP('sftp_read', { path: '/home/user/../../etc/shadow' }, 'full');
+      const outsideLocal = evalP('sftp_upload', { localPath: '/etc/passwd', remotePath: '/tmp/passwd' }, 'full');
+      const insideLocal = evalP('sftp_upload', { localPath: path.join(tmpDir, 'allowed.txt'), remotePath: '/tmp/allowed.txt' }, 'full');
       check('path guard blocks traversal and local files outside allowed roots', traversal.blocked && outsideLocal.blocked && insideLocal.allowed, JSON.stringify({ traversal: traversal.blocked, outside: outsideLocal.blocked, inside: insideLocal.allowed }));
 
       const readonlyChecks = ['ls -la', 'df -h', 'cat /etc/os-release', 'ps aux | grep node', 'systemctl status sshd', 'git status', 'journalctl -n 20', "top -b -n 2 -d 1 | sed -n '1p;/^%Cpu/p;/^MiB/p'"];
@@ -107,8 +115,8 @@ async function main() {
       const sameHash = hashAction('gui_type', { text: 'hello' });
       const swapped = binding.verify('gui_type', { text: 'rm -rf /' });
       check('confirmation binding detects swapped action content', binding.actionHash === sameHash && binding.verify('gui_type', { text: 'hello' }) && !swapped, JSON.stringify({ same: binding.actionHash === sameHash, swapped }));
-      const original = evaluatePolicy('ssh_exec', { command: 'touch a.txt' }, { safetyMode: 'confirm' });
-      const altered = evaluatePolicy('ssh_exec', { command: 'touch b.txt' }, { safetyMode: 'confirm' });
+      const original = evaluatePolicy('ssh_exec', { command: 'touch a.txt' }, { safetyMode: 'always' });
+      const altered = evaluatePolicy('ssh_exec', { command: 'touch b.txt' }, { safetyMode: 'always' });
       check('action hash changes when args change', original.actionHash !== altered.actionHash && original.requiresConfirm, `${original.actionHash.slice(0, 8)} vs ${altered.actionHash.slice(0, 8)}`);
     }
 
@@ -171,7 +179,7 @@ async function main() {
           taskTimeoutSec: 300,
           modelTimeoutSec: 90,
           maxTokens: 100000,
-          safetyMode: 'confirm',
+          safetyMode: 'always',
           vision: true,
           ...settings,
         },
@@ -194,7 +202,7 @@ async function main() {
         handlers: {
           ssh_exec: () => ({ success: true, exitCode: 0, stdout: 'Filesystem Size Used Avail Use% Mounted on\n/dev/sda1 100G 50G 50G 50% /', stderr: '' }),
         },
-        settings: { safetyMode: 'readonly' },
+        settings: { safetyMode: 'always' },
       });
       const res = await runtime.run('查看磁盘');
       check('agent loop executes tool call, observes result and finishes with final answer', res.status === 'done' && res.result.includes('任务完成') && calls.length === 1 && calls[0].name === 'ssh_exec' && modelCalls.length === 2, JSON.stringify({ status: res.status, calls: calls.map((c) => c.name), modelCalls: modelCalls.length }));
@@ -214,7 +222,7 @@ async function main() {
         handlers: {
           gui_click: () => ({ success: true }),
         },
-        settings: { safetyMode: 'auto' },
+        settings: { safetyMode: 'full' },
         session: { protocol: 'vnc' },
       });
       const res = await runtime.run('点击画面中央');
@@ -254,12 +262,12 @@ async function main() {
       const { runtime, calls } = makeRuntime({
         script: [{ toolCalls: [{ name: 'gui_type', args: { text: 'hello' } }] }, { content: '输入完成。', toolCalls: [] }],
         handlers: { gui_type: () => ({ success: true }) },
-        settings: { safetyMode: 'confirm' },
+        settings: { safetyMode: 'always' },
         session: { protocol: 'vnc' },
         confirm: confirmFn,
       });
       const res = await runtime.run('输入文本');
-      check('confirm mode asks for confirmation bound to the exact action before executing', res.status === 'done' && confirmPayload && confirmPayload.tool === 'gui_type' && confirmPayload.actionHash === hashAction('gui_type', { text: 'hello' }) && calls.some((c) => c.name === 'gui_type'), JSON.stringify({ tool: confirmPayload && confirmPayload.tool, calls: calls.map((c) => c.name) }));
+      check('always mode asks for confirmation bound to the exact action before executing', res.status === 'done' && confirmPayload && confirmPayload.tool === 'gui_type' && confirmPayload.actionHash === hashAction('gui_type', { text: 'hello' }) && calls.some((c) => c.name === 'gui_type'), JSON.stringify({ tool: confirmPayload && confirmPayload.tool, calls: calls.map((c) => c.name) }));
 
       const denied = makeRuntime({
         script: [{ toolCalls: [{ name: 'gui_type', args: { text: 'hello' } }] }, { content: '已取消输入。', toolCalls: [] }],
@@ -288,7 +296,7 @@ async function main() {
         script: [
           () => new Promise(() => {}),
         ],
-        settings: { safetyMode: 'readonly' },
+        settings: { safetyMode: 'always' },
       });
       const runP = hanging.runtime.run('等待模型');
       setTimeout(() => hanging.runtime.cancel(), 60);
@@ -309,7 +317,7 @@ async function main() {
               });
             }),
         },
-        settings: { safetyMode: 'readonly' },
+        settings: { safetyMode: 'always' },
         timeoutOverrides: { stepTimeoutMs: 120 },
       });
       const resTimeout = await slowTool.runtime.run('执行慢命令');
@@ -352,6 +360,25 @@ async function main() {
       });
       const resMalformed = await malformed.runtime.run('坏参数');
       check('malformed tool arguments stop task before execution', resMalformed.status === 'error' && resMalformed.error.includes('参数不合法') && malformed.calls.length === 0, JSON.stringify({ status: resMalformed.status, error: resMalformed.error }));
+    }
+
+    /* ---------------- full auto mode runs non-whitelisted commands without prompting ---------------- */
+    {
+      let confirmCalled = false;
+      const full = makeRuntime({
+        script: [
+          { toolCalls: [{ name: 'ssh_exec', args: { command: 'python3 -V 2>&1; echo ---; ls /home/demo/Desktop' } }] },
+          { content: '已完成检查。', toolCalls: [] },
+        ],
+        handlers: { ssh_exec: () => ({ success: true, exitCode: 0, stdout: 'Python 3.12.3\n---\nDesktop', stderr: '' }) },
+        settings: { safetyMode: 'full' },
+        confirm: async (p) => {
+          confirmCalled = true;
+          return { approved: true, actionHash: p.actionHash };
+        },
+      });
+      const res = await full.runtime.run('查看 python 版本与桌面文件');
+      check('full auto mode executes arbitrary non-high-risk commands without confirmation', res.status === 'done' && !confirmCalled && full.calls.length === 1 && full.calls[0].name === 'ssh_exec', JSON.stringify({ status: res.status, calls: full.calls.length, confirmCalled }));
     }
 
     /* ---------------- duplicate action suppression ---------------- */
@@ -410,6 +437,68 @@ async function main() {
         }
       }
       check('context compaction preserves tool call/result pairing', validPairing, 'pairing');
+    }
+
+    /* ---------------- large file writing via chunked sftp_write and long command fallback ---------------- */
+    {
+      const { ToolRouter } = require('../electron/agent/tools.cjs');
+      const files = new Map();
+      const fakeSsh = {
+        async writeFile(target, content, { append } = {}) {
+          const key = String(target);
+          const prev = files.get(key) || '';
+          const next = append ? prev + content : content;
+          files.set(key, next);
+          return { success: true, path: key, bytes: Buffer.byteLength(content, 'utf8'), size: Buffer.byteLength(next, 'utf8'), verified: true };
+        },
+        async list(dir) {
+          return { success: true, path: dir, entries: [...files.keys()].map((k) => ({ name: k.split('/').pop(), path: `/${k}`, type: 'file', size: Buffer.byteLength(files.get(k), 'utf8') })), total: files.size };
+        },
+      };
+      const router = new ToolRouter({ sshProvider: async () => fakeSsh, localRoots: [tmpDir] });
+      const poemPath = '~/诗词.md';
+      const chunk1 = '静夜思 李白\n床前明月光，疑是地上霜。\n';
+      const chunk2 = '春晓 孟浩然\n春眠不觉晓，处处闻啼鸟。\n';
+      const firstWrite = await router.execute('sftp_write', { path: poemPath, content: chunk1, append: false });
+      const appendWrite = await router.execute('sftp_write', { path: poemPath, content: chunk2, append: true });
+      const listed = await router.execute('sftp_list', { path: '~' });
+      check(
+        'sftp_write supports chunked appends for large file creation and verification via sftp_list',
+        firstWrite.success && appendWrite.success && appendWrite.verified && appendWrite.size > firstWrite.bytes && files.get(poemPath).includes(chunk1) && files.get(poemPath).includes(chunk2) && listed.success && listed.entries.some((e) => e.name === '诗词.md'),
+        JSON.stringify({ size: appendWrite.size, entries: listed.entries && listed.entries.length })
+      );
+      const necessaryWrite = evaluatePolicy('sftp_write', { path: poemPath, content: chunk1 }, { safetyMode: 'necessary', localRoots: [tmpDir] });
+      const fullWrite = evaluatePolicy('sftp_write', { path: poemPath, content: chunk1 }, { safetyMode: 'full', localRoots: [tmpDir] });
+      check('sftp_write asks in necessary mode and runs without prompt in full auto mode', necessaryWrite.allowed && necessaryWrite.requiresConfirm && fullWrite.allowed && !fullWrite.requiresConfirm, JSON.stringify({ necessary: necessaryWrite.requiresConfirm, full: fullWrite.requiresConfirm }));
+
+      let shellCalled = false;
+      let execCalled = false;
+      const routeRouter = new ToolRouter({
+        shellProvider: async () => ({
+          hasSession: () => true,
+          exec: async () => {
+            shellCalled = true;
+            return { success: true, exitCode: 0, stdout: 'shell', stderr: '', executedIn: 'terminal' };
+          },
+        }),
+        sshProvider: async () => ({
+          exec: async () => {
+            execCalled = true;
+            return { success: true, exitCode: 0, stdout: 'exec', stderr: '', durationMs: 2 };
+          },
+        }),
+        localRoots: [tmpDir],
+      });
+      const longCommand = 'echo ' + 'x'.repeat(4500);
+      const longRes = await routeRouter.execute('ssh_exec', { command: longCommand });
+      const shellAfterLong = shellCalled;
+      const execAfterLong = execCalled;
+      const shortRes = await routeRouter.execute('ssh_exec', { command: 'echo short' });
+      check(
+        'long shell commands bypass the terminal line limit while short commands stay visible in console',
+        longRes.success && longRes.executedIn === 'exec' && !shellAfterLong && execAfterLong && shortRes.success && shortRes.executedIn === 'terminal' && shellCalled,
+        JSON.stringify({ long: longRes.executedIn, short: shortRes.executedIn })
+      );
     }
 
     /* ---------------- audit JSONL redaction ---------------- */

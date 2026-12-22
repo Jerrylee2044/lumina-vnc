@@ -134,8 +134,9 @@ function readBody(req) {
         agentTab.includes('模型名称') &&
         agentTab.includes('API Key') &&
         agentTab.includes('最大步数') &&
-        agentTab.includes('逐步确认') &&
-        agentTab.includes('自动执行') &&
+        agentTab.includes('始终询问') &&
+        agentTab.includes('必要时询问') &&
+        agentTab.includes('完全自动') &&
         agentTab.includes('启用本地 OCR 与元素定位') &&
         agentTab.includes('向模型发送截图画面'),
       agentTab.replace(/\n+/g, ' | ').slice(0, 180)
@@ -161,7 +162,7 @@ function readBody(req) {
     const rendererSettings = await page.evaluate(() => window.lumina.settings.get());
     check(
       'renderer settings reports hasAgentApiKey without exposing the secret',
-      rendererSettings.hasAgentApiKey === true && !JSON.stringify(rendererSettings).includes('sk-test-secret-key') && rendererSettings.agentSafetyMode === 'confirm',
+      rendererSettings.hasAgentApiKey === true && !JSON.stringify(rendererSettings).includes('sk-test-secret-key') && rendererSettings.agentSafetyMode === 'always',
       JSON.stringify({ hasAgentApiKey: rendererSettings.hasAgentApiKey, mode: rendererSettings.agentSafetyMode })
     );
     await page.locator('.settings-modal .modal-foot .btn-primary').click();
@@ -185,7 +186,7 @@ function readBody(req) {
     await page.locator('.session-workspace.active .icon-btn[data-tooltip="会话 Agent"]').click();
     await page.waitForSelector('.agent-panel', { timeout: 3000 });
     const panelHead = (await page.locator('.agent-panel').innerText()).replace(/\n+/g, ' | ');
-    check('Agent panel opens inside the session workspace with mode indicator', panelHead.includes('会话 Agent') && panelHead.includes('逐步确认') && panelHead.includes('开始任务'), panelHead.slice(0, 160));
+    check('Agent panel opens inside the session workspace with mode indicator', panelHead.includes('会话 Agent') && panelHead.includes('始终询问') && panelHead.includes('开始任务'), panelHead.slice(0, 160));
 
     const taskText = '点击画面中央并验证（忽略 token=sk-task-secret-123）';
     await page.locator('.agent-panel .agent-task-input').fill(taskText);
@@ -194,8 +195,9 @@ function readBody(req) {
     const confirmText = (await page.locator('.agent-confirm-modal').innerText()).replace(/\n+/g, ' | ');
     await page.screenshot({ path: path.join(art, 'agent-confirm.png') });
     check(
-      'default confirm mode shows exact action with converted remote coordinates',
+      'always-ask default mode shows exact action with converted remote coordinates',
       confirmText.includes('Agent 请求执行操作') &&
+        confirmText.includes('始终询问') &&
         confirmText.includes('点击') &&
         confirmText.includes('720') &&
         confirmText.includes('450') &&
@@ -220,6 +222,32 @@ function readBody(req) {
         resultText.includes('步骤计划与执行'),
       resultText.slice(0, 220)
     );
+    /* ---------------- Export execution logs ---------------- */
+    const exportPath = '/tmp/lumina-agent-log-export.log';
+    fs.rmSync(exportPath, { force: true });
+    await app.evaluate(({ dialog }) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath: '/tmp/lumina-agent-log-export.log' });
+    });
+    await page.locator('.agent-panel button[aria-label="导出日志"]').click();
+    for (let i = 0; i < 40 && !fs.existsSync(exportPath); i += 1) await page.waitForTimeout(100);
+    const exported = fs.existsSync(exportPath) ? fs.readFileSync(exportPath, 'utf8') : '';
+    check(
+      'Agent execution logs can be exported with task, steps, logs and result while redacting secrets',
+      exported.includes('Lumina 会话 Agent 执行日志') &&
+        exported.includes('## 任务') &&
+        exported.includes('## 步骤计划与执行') &&
+        exported.includes('gui_click') &&
+        exported.includes('## 执行日志') &&
+        exported.includes('## 最终结果') &&
+        exported.includes('目标位置已点击') &&
+        exported.includes('始终询问') &&
+        !exported.includes('sk-test-secret-key') &&
+        !exported.includes('sk-task-secret-123') &&
+        exported.includes('token=***'),
+      `bytes=${exported.length}`
+    );
+    fs.rmSync(exportPath, { force: true });
+
     check(
       'mock OpenAI endpoint received tool definitions, screenshots as image context and auth header',
       requests.length >= 3 &&
@@ -287,7 +315,7 @@ function readBody(req) {
     const connText = (await page.locator('.connection-modal').innerText()).replace(/\n+/g, ' | ');
     check(
       'connection editor offers per-connection Agent safety override',
-      connText.includes('Agent 安全模式') && connText.includes('跟随全局') && connText.includes('只读') && connText.includes('逐步确认') && connText.includes('自动执行'),
+      connText.includes('Agent 安全模式') && connText.includes('跟随全局') && connText.includes('始终询问') && connText.includes('必要时询问') && connText.includes('完全自动'),
       connText.slice(0, 180)
     );
     await page.locator('.connection-modal .modal-head .icon-btn[aria-label="关闭"]').click();

@@ -1,6 +1,6 @@
 const crypto = require('crypto');
 const { redactString, redactDeep, truncateText } = require('./redact.cjs');
-const { evaluatePolicy, createConfirmBinding, summarizeAction } = require('./policy.cjs');
+const { evaluatePolicy, createConfirmBinding, summarizeAction, normalizeSafetyMode } = require('./policy.cjs');
 const { screenshotToRemote } = require('./coords.cjs');
 const { openAiTools, toolNames } = require('./tools.cjs');
 
@@ -71,6 +71,7 @@ function buildSystemPrompt(session, settings = {}) {
       : 'GUI 操作会直接发送到用户正在观看的远程桌面，请等待截图验证后再继续。',
     'GUI 坐标规则：调用 gui_screenshot 获取画面后，gui_click / gui_move / gui_scroll 的 x、y 使用最近一张截图的图像像素坐标（0..imageWidth, 0..imageHeight），系统会自动换算为远程分辨率。执行坐标动作前必须先截图。',
     '安全原则：不尝试提权，不修改系统安全配置，不读取或泄露凭据、私钥、令牌；删除、格式化、关机等高风险动作会被拦截。需要确认时等待用户决定，被拒绝后应重新规划或结束。',
+    '处理大段文本或大文件写入（例如数百首诗、长脚本、长配置）：优先使用 sftp_write 分块写入并用 append=true 逐段追加，每次控制在一两千字左右；避免用超长 ssh_exec heredoc 写文件。每写完一块检查成功状态，全部完成后用 sftp_list 检查目标目录中的文件与大小作为验证证据，不要反复提交相同内容。',
     '若证据不足或工具失败，说明原因并重新观察后再尝试；连续失败或任务无法完成时如实汇报。',
     '最终回答使用简洁的中文，说明已完成什么、验证证据与任何未完成的部分。',
     settings.agentVision === false ? '当前未启用视觉截图输入，请依赖结构化工具。' : '',
@@ -303,9 +304,7 @@ class AgentRuntime {
       ? Number(deps.modelTimeoutMs)
       : Math.min(300000, Math.max(5000, (Number(this.settings.modelTimeoutSec) || 90) * 1000));
     this.maxTokens = Math.min(500000, Math.max(2000, Number.parseInt(this.settings.maxTokens, 10) || 40000));
-    this.safetyMode = ['readonly', 'confirm', 'auto'].includes(this.settings.safetyMode)
-      ? this.settings.safetyMode
-      : 'confirm';
+    this.safetyMode = normalizeSafetyMode(this.settings.safetyMode);
     this.vision = this.settings.vision !== false;
     this._cancelled = false;
     this._currentTask = null;
@@ -381,7 +380,7 @@ class AgentRuntime {
     this._currentTask = { onCancel: () => {} };
     this._emit({ type: 'state', status: 'running', startedAt, safetyMode: this.safetyMode, task: taskText });
     this._audit({ type: 'task_start', task: taskText, protocol: this.session.protocol, safetyMode: this.safetyMode });
-    this._log('info', `Agent 已启动（安全模式：${this.safetyMode === 'readonly' ? '只读' : this.safetyMode === 'auto' ? '自动执行' : '逐步确认'}）`);
+    this._log('info', `Agent 已启动（权限模式：${this.safetyMode === 'always' ? '始终询问' : this.safetyMode === 'necessary' ? '必要时询问' : '完全自动'}）`);
 
     const finish = (nextStatus, resultText, error) => {
       if (settled) return;

@@ -51,14 +51,14 @@ const TOOL_DEFINITIONS = [
       type: 'object',
       properties: {
         path: { type: 'string', description: '远程文件路径' },
-        max_bytes: { type: 'integer', description: '最大读取字节数，默认 64000' },
+        max_bytes: { type: 'integer', description: '最大读取字节数，默认 64000，最大 512000' },
       },
       required: ['path'],
     },
   },
   {
     name: 'sftp_write',
-    description: '写入或追加远程文本文件。需要确认（安全模式）。',
+    description: '写入或追加远程 UTF-8 文本文件。支持大文件分块写入：首块覆盖（append=false），后续块 append=true 追加；远程路径支持 ~/ 开头。写大量内容时请分块，避免超长 shell 命令。',
     parameters: {
       type: 'object',
       properties: {
@@ -265,7 +265,7 @@ class ToolRouter {
           const command = String(a.command || '');
           const timeoutMs = Math.min(120000, Math.max(1000, Number.parseInt(a.timeout_ms, 10) || 20000));
           let res = null;
-          const shell = await this._shell();
+          const shell = command.length <= 3000 ? await this._shell() : null;
           if (shell) {
             res = await shell.exec(command, { timeoutMs, signal });
             if (res && res.terminalUnavailable) res = null;

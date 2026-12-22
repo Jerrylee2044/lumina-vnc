@@ -22,12 +22,12 @@ const DEFAULT_SETTINGS = {
   showDemoCard: true,
   agentBaseUrl: '',
   agentModel: '',
-  agentMaxSteps: 12,
-  agentTimeoutSec: 300,
-  agentStepTimeoutSec: 60,
-  agentModelTimeoutSec: 90,
-  agentMaxTokens: 40000,
-  agentSafetyMode: 'confirm',
+  agentMaxSteps: 30,
+  agentTimeoutSec: 900,
+  agentStepTimeoutSec: 120,
+  agentModelTimeoutSec: 180,
+  agentMaxTokens: 120000,
+  agentSafetyMode: 'always',
   agentEnableOcr: true,
   agentEnableUia: true,
   agentVision: true,
@@ -121,6 +121,19 @@ function cleanText(value, max = 200) {
   return String(value == null ? '' : value).trim().slice(0, max);
 }
 
+function normalizeAgentSafetyMode(value, fallback = 'always') {
+  if (['always', 'necessary', 'full'].includes(value)) return value;
+  if (value === 'confirm' || value === 'readonly') return 'always';
+  if (value === 'auto') return 'full';
+  return fallback;
+}
+
+function normalizeConnectionAgentSafetyMode(value) {
+  if (value === 'inherit') return 'inherit';
+  if (['always', 'necessary', 'full', 'confirm', 'readonly', 'auto'].includes(value)) return normalizeAgentSafetyMode(value, 'inherit');
+  return 'inherit';
+}
+
 function cleanConnection(input, existing) {
   const now = Date.now();
   const host = cleanText(input.host, 255);
@@ -187,9 +200,7 @@ function cleanConnection(input, existing) {
     terminal,
     securityMode,
     caCertPath: cleanText(input.caCertPath, 1024),
-    agentSafetyMode: ['inherit', 'readonly', 'confirm', 'auto'].includes(input.agentSafetyMode)
-      ? input.agentSafetyMode
-      : 'inherit',
+    agentSafetyMode: normalizeConnectionAgentSafetyMode(input.agentSafetyMode),
     createdAt: existing ? existing.createdAt : now,
     updatedAt: now,
     lastConnectedAt: existing ? existing.lastConnectedAt || null : null,
@@ -207,9 +218,12 @@ class Store {
       knownHosts: path.join(dir, 'known_hosts.json'),
     };
     this.settings = { ...DEFAULT_SETTINGS, ...readJson(this.files.settings, {}) };
+    this.settings.agentSafetyMode = normalizeAgentSafetyMode(this.settings.agentSafetyMode, DEFAULT_SETTINGS.agentSafetyMode);
     const loadedConnections = readJson(this.files.connections, []);
     this.connections = Array.isArray(loadedConnections)
-      ? loadedConnections.filter((c) => c && typeof c === 'object' && c.id && c.host)
+      ? loadedConnections
+          .filter((c) => c && typeof c === 'object' && c.id && c.host)
+          .map((c) => ({ ...c, agentSafetyMode: normalizeConnectionAgentSafetyMode(c.agentSafetyMode) }))
       : [];
     const loadedHistory = readJson(this.files.history, []);
     this.history = Array.isArray(loadedHistory) ? loadedHistory.slice(0, 250) : [];
@@ -314,6 +328,7 @@ class Store {
       ssh,
       monitor,
       terminal,
+      agentSafetyMode: normalizeConnectionAgentSafetyMode(conn.agentSafetyMode),
       hasPassword: Boolean(passwordEnc),
     };
   }
@@ -609,7 +624,7 @@ class Store {
 
   getSettings() {
     const { agentApiKeyEnc, ...rest } = { ...DEFAULT_SETTINGS, ...this.settings };
-    return { ...rest, hasAgentApiKey: Boolean(agentApiKeyEnc) };
+    return { ...rest, agentSafetyMode: normalizeAgentSafetyMode(rest.agentSafetyMode, DEFAULT_SETTINGS.agentSafetyMode), hasAgentApiKey: Boolean(agentApiKeyEnc) };
   }
 
   getAgentConfig() {
@@ -624,7 +639,7 @@ class Store {
       stepTimeoutSec: raw.agentStepTimeoutSec,
       modelTimeoutSec: raw.agentModelTimeoutSec,
       maxTokens: raw.agentMaxTokens,
-      safetyMode: raw.agentSafetyMode,
+      safetyMode: normalizeAgentSafetyMode(raw.agentSafetyMode, DEFAULT_SETTINGS.agentSafetyMode),
       enableOcr: raw.agentEnableOcr,
       vision: raw.agentVision,
     };
@@ -637,7 +652,7 @@ class Store {
       theme: ['dark', 'light', 'system'],
       accent: ['aurora', 'ocean', 'sunset', 'emerald', 'gold'],
       defaultViewMode: ['fit', 'actual', 'remote'],
-      agentSafetyMode: ['readonly', 'confirm', 'auto'],
+      agentSafetyMode: ['always', 'necessary', 'full'],
     };
     const limits = {
       defaultZoom: [25, 400],

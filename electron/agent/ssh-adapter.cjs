@@ -283,7 +283,7 @@ class SshAgentAdapter {
     const target = normalizeRemote(pathInput, this.cwd);
     const st = await sftpCall(sftp, 'stat', target);
     const size = Number(st.size) || 0;
-    const limit = Math.min(256 * 1024, Math.max(1024, Number(maxBytes) || 64000));
+    const limit = Math.min(512 * 1024, Math.max(1024, Number(maxBytes) || 64000));
     if (size > limit) {
       return { success: false, error: `文件过大（${size} 字节），超过读取上限 ${limit} 字节` };
     }

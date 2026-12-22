@@ -5,8 +5,12 @@ import {
   Check,
   CircleDot,
   Clock,
+  Download,
   Loader2,
+  MessageSquare,
   Play,
+  Plus,
+  Sparkles,
   RotateCcw,
   Settings2,
   ShieldAlert,
@@ -68,9 +72,9 @@ const RISK_LABEL: Record<string, string> = {
 };
 
 const MODE_LABEL: Record<AgentSafetyMode, string> = {
-  readonly: '只读模式',
-  confirm: '逐步确认',
-  auto: '自动执行',
+  always: '始终询问',
+  necessary: '必要时询问',
+  full: '完全自动',
 };
 
 const STATUS_LABEL: Record<string, string> = {
@@ -80,6 +84,21 @@ const STATUS_LABEL: Record<string, string> = {
   error: '已停止',
   cancelled: '已取消',
 };
+
+function redactLogText(input: string): string {
+  let text = String(input || '');
+  text = text.replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, '[REDACTED PRIVATE KEY]');
+  text = text.replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{4,}/gi, '$1***');
+  text = text.replace(/((?:password|passwd|passphrase|secret|token|api[_-]?key|authorization)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, '$1***');
+  text = text.replace(/(--(?:password|passwd|passphrase|token|secret|api-key)(?:=|\s+))(?:"[^"]*"|'[^']*'|[^\s]+)/gi, '$1***');
+  return text;
+}
+
+function logTimeStamp(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+}
 
 export function AgentPanel({
   session,
@@ -106,6 +125,7 @@ export function AgentPanel({
   const [busySubmit, setBusySubmit] = useState(false);
   const logSeqRef = useRef(0);
   const logBoxRef = useRef<HTMLDivElement | null>(null);
+  const transcriptRef = useRef<HTMLDivElement | null>(null);
   const sessionId = session.id;
   const connected = session.status === 'connected';
 
@@ -126,8 +146,10 @@ export function AgentPanel({
   }, [status]);
 
   useEffect(() => {
-    if (logBoxRef.current) logBoxRef.current.scrollTop = logBoxRef.current.scrollHeight;
-  }, [logs]);
+    if (transcriptRef.current) {
+      transcriptRef.current.scrollTop = transcriptRef.current.scrollHeight;
+    }
+  }, [logs, steps, result, error, confirmReq]);
 
   useEffect(() => {
     const off = window.lumina.agent.onEvent((event) => {
@@ -313,13 +335,83 @@ export function AgentPanel({
     }
   };
 
-  const running = status === 'running' || status === 'starting';
   const elapsed = useMemo(() => {
     if (durationMs != null) return formatClock(durationMs);
     if (status === 'running' && startedAt) return formatClock(Math.max(0, now - startedAt));
     return '00:00';
   }, [durationMs, now, startedAt, status]);
 
+  const buildLogText = useCallback(() => {
+    const lines: string[] = [];
+    const ended = new Date();
+    lines.push('Lumina 会话 Agent 执行日志');
+    lines.push('===============================');
+    lines.push(`生成时间: ${ended.toISOString()}`);
+    lines.push(`会话: ${redactLogText(session.name)} (${session.isDemo ? 'demo.lumina' : `${session.host}${session.port ? `:${session.port}` : ''}`})`);
+    lines.push(`协议: ${String(session.protocol).toUpperCase()}`);
+    lines.push(`任务 ID: ${taskId || '—'}`);
+    lines.push(`状态: ${STATUS_LABEL[status] || status}`);
+    lines.push(`权限模式: ${MODE_LABEL[effectiveMode]}`);
+    lines.push(`耗时: ${elapsed}`);
+    if (tokens != null) lines.push(`Token: ${tokens}`);
+    lines.push('');
+    lines.push('## 任务');
+    lines.push(redactLogText(lastTask || task || '—'));
+    lines.push('');
+    lines.push('## 步骤计划与执行');
+    if (steps.length === 0) lines.push('（无步骤记录）');
+    for (const item of steps) {
+      const meta = [item.tool, item.executedIn === 'terminal' ? '控制台' : '', item.risk ? RISK_LABEL[item.risk] || item.risk : '', item.durationMs != null ? `${item.durationMs} ms` : '', item.status]
+        .filter(Boolean)
+        .join(' · ');
+      lines.push(`[${item.step}.${item.index}] ${redactLogText(item.title)} (${meta})`);
+      if (item.error) lines.push(`    错误: ${redactLogText(item.error)}`);
+    }
+    lines.push('');
+    lines.push('## 执行日志');
+    if (logs.length === 0) lines.push('（无日志记录）');
+    for (const item of logs) {
+      const time = new Date(item.at).toLocaleTimeString('zh-CN', { hour12: false });
+      lines.push(`[${time}] [${item.level}] ${redactLogText(item.message)}`);
+    }
+    lines.push('');
+    lines.push('## 最终结果');
+    if (error) lines.push(`停止原因: ${redactLogText(error)}`);
+    else if (result) lines.push(redactLogText(result));
+    else lines.push('（无）');
+    lines.push('');
+    return lines.join('\n');
+  }, [effectiveMode, elapsed, error, lastTask, logs, result, session, status, steps, task, taskId, tokens]);
+
+  const exportLogs = useCallback(async () => {
+    try {
+      const text = buildLogText();
+      const safeName = (session.name || 'session').replace(/[\\/:*?"<>|\s]+/g, '-').replace(/^-+|-+$/g, '') || 'session';
+      const res = await window.lumina.files.saveText(text, `agent-log-${safeName}-${logTimeStamp()}.log`, 'log');
+      if (res.saved) onNotify(`日志已导出：${res.path}`, 'success', 4200);
+    } catch (err) {
+      onNotify(`导出日志失败：${errorMessage(err)}`, 'error');
+    }
+  }, [buildLogText, onNotify, session.name]);
+
+  const running = status === 'running' || status === 'starting';
+
+  const resetConversation = useCallback(() => {
+    if (running) return;
+    setStatus('idle');
+    setTaskId('');
+    setSteps([]);
+    setLogs([]);
+    setResult('');
+    setError('');
+    setDurationMs(null);
+    setTokens(null);
+    setStartedAt(null);
+    setLastTask('');
+    setTask('');
+    setConfirmReq(null);
+    logSeqRef.current = 0;
+  }, [running]);
   const formattedArgs = useMemo(() => {
     if (!confirmReq) return '';
     try {
@@ -331,6 +423,10 @@ export function AgentPanel({
 
   const modeConfigured = Boolean(settings.agentBaseUrl && settings.agentModel);
 
+  const suggestions = session.protocol === 'ssh'
+    ? ['查看当前资源占用并说明原因', '列出当前目录结构与最近修改的文件', '检查关键服务运行状态']
+    : ['截取当前画面并说明正在运行的程序', '查看当前窗口内容并总结', '检查画面是否有异常提示'];
+
   return (
     <aside className={`agent-panel ${active ? 'active' : ''}`} aria-label="远程会话 Agent">
       <div className="agent-head">
@@ -340,13 +436,33 @@ export function AgentPanel({
           </span>
           <div>
             <strong>会话 Agent</strong>
-            <em>观察 · 计划 · 执行 · 验证</em>
+            <em>{session.isDemo ? '演示桌面' : session.name}</em>
           </div>
         </div>
         <div className="agent-head-actions">
-          <span className={`agent-mode-chip mode-${effectiveMode}`} title="当前安全模式">
+          <span className={`agent-mode-chip mode-${effectiveMode}`} title="当前权限模式">
             <ShieldCheck size={12} /> {MODE_LABEL[effectiveMode]}
           </span>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={resetConversation}
+            disabled={running || (!taskId && !logs.length && !steps.length && !result && !error)}
+            data-tooltip="新任务"
+            aria-label="新任务"
+          >
+            <Plus size={15} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={exportLogs}
+            disabled={!taskId && logs.length === 0 && steps.length === 0 && !result && !error}
+            data-tooltip="导出日志"
+            aria-label="导出日志"
+          >
+            <Download size={15} />
+          </button>
           {onOpenSettings && (
             <button type="button" className="icon-btn" onClick={onOpenSettings} data-tooltip="Agent 设置" aria-label="Agent 设置">
               <Settings2 size={15} />
@@ -360,120 +476,176 @@ export function AgentPanel({
         </div>
       </div>
 
-      {!modeConfigured && (
-        <div className="agent-setup-hint">
-          <AlertTriangle size={14} />
-          <span>
-            尚未配置模型服务。
-            {onOpenSettings && (
-              <button type="button" className="sp-link" onClick={onOpenSettings}>
-                前往设置
-              </button>
+      <div className="agent-transcript" ref={transcriptRef}>
+        {!modeConfigured && (
+          <div className="agent-setup-hint">
+            <AlertTriangle size={14} />
+            <span>
+              尚未配置模型服务。
+              {onOpenSettings && (
+                <button type="button" className="sp-link" onClick={onOpenSettings}>
+                  前往设置
+                </button>
+              )}
+            </span>
+          </div>
+        )}
+
+        {!lastTask && !running && logs.length === 0 && steps.length === 0 && !result && !error && (
+          <div className="agent-welcome">
+            <span className="agent-welcome-icon">
+              <Sparkles size={20} />
+            </span>
+            <strong>从一个清晰的任务开始</strong>
+            <p>
+              {session.protocol === 'ssh'
+                ? 'Agent 会直接在左侧控制台中观察、执行并验证命令，所有操作都经过权限模式与风险策略。'
+                : 'Agent 会观察远程画面、执行操作并自动截图验证，你也可以随时确认每一步动作。'}
+            </p>
+            <div className="agent-suggestions">
+              {suggestions.map((item) => (
+                <button key={item} type="button" onClick={() => setTask(item)}>
+                  {item}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {(task || lastTask) && (
+          <div className="agent-message agent-message-user">
+            <span className="agent-message-avatar">
+              <MessageSquare size={13} />
+            </span>
+            <div className="agent-message-card">
+              <div className="agent-message-meta">你 · 任务</div>
+              <p>{task || lastTask}</p>
+            </div>
+          </div>
+        )}
+
+        {(lastTask || running || logs.length > 0 || steps.length > 0 || result || error) && (
+          <div className="agent-status-row">
+            <span className={`agent-status-pill status-${status}`}>
+              {running ? <Loader2 size={12} className="spin" /> : status === 'done' ? <Check size={12} /> : <CircleDot size={12} />}
+              {STATUS_LABEL[status] || status}
+            </span>
+            <span className="agent-meta">
+              <Clock size={12} /> {elapsed}
+            </span>
+            {tokens != null && <span className="agent-meta mono">{tokens} tokens</span>}
+            {taskId && <span className="agent-meta mono agent-task-id">{taskId.slice(0, 8)}</span>}
+          </div>
+        )}
+
+        {steps.length > 0 && (
+          <section className="agent-section agent-timeline-card">
+            <div className="agent-section-title">步骤计划与执行</div>
+            <ol className="agent-steps">
+              {steps.map((item) => (
+                <li key={item.key} className={`agent-step step-${item.status}`}>
+                  <span className="agent-step-dot" />
+                  <div className="agent-step-copy">
+                    <strong>{item.title}</strong>
+                    <span>
+                      <code>{item.tool}</code>
+                      {item.executedIn === 'terminal' ? ' · 控制台' : ''}
+                      {item.risk ? ` · ${RISK_LABEL[item.risk] || item.risk}` : ''}
+                      {item.durationMs != null ? ` · ${item.durationMs} ms` : ''}
+                    </span>
+                    {item.error && <em>{item.error}</em>}
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </section>
+        )}
+
+        <section className="agent-section agent-log-section agent-timeline-card">
+          <div className="agent-section-title">执行日志</div>
+          <div className="agent-logs" ref={logBoxRef}>
+            {logs.length === 0 ? (
+              <div className="agent-empty">
+                {connected ? '任务开始后，观察、动作、确认与验证记录会在这里逐条呈现。' : '等待会话连接后即可启动 Agent。'}
+              </div>
+            ) : (
+              logs.map((item) => (
+                <div key={item.id} className={`agent-log log-${item.level}`}>
+                  <span className="agent-log-time">{new Date(item.at).toLocaleTimeString('zh-CN', { hour12: false })}</span>
+                  <span className="agent-log-text">{item.message}</span>
+                </div>
+              ))
             )}
-          </span>
-        </div>
-      )}
+          </div>
+        </section>
 
-      <form className="agent-task-form" onSubmit={handleSubmit}>
-        <textarea
-          className="agent-task-input"
-          value={task}
-          onChange={(e) => setTask(e.target.value)}
-          placeholder="描述希望 Agent 在这台远程设备上完成的任务，例如：查看磁盘占用最高的目录并说明原因…"
-          rows={3}
-          disabled={running}
-          spellCheck={false}
-        />
-        <div className="agent-task-actions">
-          {running ? (
-            <button type="button" className="btn btn-danger btn-sm agent-stop-btn" onClick={handleStop}>
-              <Square size={13} fill="currentColor" /> 停止任务
-            </button>
-          ) : (
-            <button type="submit" className="btn btn-primary btn-sm agent-run-btn" disabled={busySubmit || !connected || !task.trim()}>
-              {busySubmit ? <Loader2 size={14} className="spin" /> : <Play size={14} />}
-              开始任务
-            </button>
-          )}
-          {!running && lastTask && (
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={() => startTask(lastTask)}
-              disabled={!connected}
-              data-tooltip="使用上一次任务重试"
-            >
-              <RotateCcw size={13} /> 重试
-            </button>
-          )}
-          <span className="agent-budget-note">
-            {settings.agentMaxSteps} 步 · {Math.round(settings.agentTimeoutSec / 60)} 分钟预算
-          </span>
-        </div>
-      </form>
-
-      <div className="agent-status-row">
-        <span className={`agent-status-pill status-${status}`}>
-          {running ? <Loader2 size={12} className="spin" /> : status === 'done' ? <Check size={12} /> : <CircleDot size={12} />}
-          {STATUS_LABEL[status] || status}
-        </span>
-        <span className="agent-meta">
-          <Clock size={12} /> {elapsed}
-        </span>
-        {tokens != null && <span className="agent-meta mono">{tokens} tokens</span>}
-        {taskId && <span className="agent-meta mono agent-task-id">{taskId.slice(0, 8)}</span>}
+        {(result || error) && (
+          <div className={`agent-message agent-message-assistant ${error ? 'agent-message-error' : ''}`}>
+            <span className="agent-message-avatar">
+              <Bot size={13} />
+            </span>
+            <section className={`agent-result ${error ? 'agent-result-error' : ''}`}>
+              <div className="agent-result-title">
+                {error ? <ShieldAlert size={14} /> : <Check size={15} />}
+                {error ? '停止原因' : '任务结果'}
+              </div>
+              <p>{error || result}</p>
+            </section>
+          </div>
+        )}
       </div>
 
-      {steps.length > 0 && (
-        <section className="agent-section">
-          <div className="agent-section-title">步骤计划与执行</div>
-          <ol className="agent-steps">
-            {steps.map((item) => (
-              <li key={item.key} className={`agent-step step-${item.status}`}>
-                <span className="agent-step-dot" />
-                <div className="agent-step-copy">
-                  <strong>{item.title}</strong>
-                  <span>
-                    <code>{item.tool}</code>
-                    {item.executedIn === 'terminal' ? ' · 控制台' : ''}
-                    {item.risk ? ` · ${RISK_LABEL[item.risk] || item.risk}` : ''}
-                    {item.durationMs != null ? ` · ${item.durationMs} ms` : ''}
-                  </span>
-                  {item.error && <em>{item.error}</em>}
-                </div>
-              </li>
-            ))}
-          </ol>
-        </section>
-      )}
-
-      <section className="agent-section agent-log-section">
-        <div className="agent-section-title">执行日志</div>
-        <div className="agent-logs" ref={logBoxRef}>
-          {logs.length === 0 ? (
-            <div className="agent-empty">
-              {connected ? '任务开始后，观察、动作、确认与验证记录会在这里逐条呈现。' : '等待会话连接后即可启动 Agent。'}
+      <form className="agent-task-form" onSubmit={handleSubmit}>
+        <div className="agent-composer-box">
+          <textarea
+            className="agent-task-input"
+            value={task}
+            onChange={(e) => setTask(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                if (!running && connected && task.trim()) startTask(task);
+              }
+            }}
+            placeholder={
+              session.protocol === 'ssh'
+                ? '描述希望 Agent 在控制台完成的任务，Enter 发送，Shift+Enter 换行…'
+                : '描述希望 Agent 在远程桌面完成的任务，Enter 发送，Shift+Enter 换行…'
+            }
+            rows={2}
+            disabled={running}
+            spellCheck={false}
+          />
+          <div className="agent-composer-bar">
+            <span className="agent-budget-note">
+              {settings.agentMaxSteps} 步 · {Math.round(settings.agentTimeoutSec / 60)} 分钟预算
+            </span>
+            <div className="agent-composer-actions">
+              {!running && lastTask && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => startTask(lastTask)}
+                  disabled={!connected}
+                  data-tooltip="使用上一次任务重试"
+                >
+                  <RotateCcw size={13} /> 重试
+                </button>
+              )}
+              {running ? (
+                <button type="button" className="btn btn-danger btn-sm agent-stop-btn" onClick={handleStop}>
+                  <Square size={13} fill="currentColor" /> 停止任务
+                </button>
+              ) : (
+                <button type="submit" className="btn btn-primary btn-sm agent-run-btn" disabled={busySubmit || !connected || !task.trim()}>
+                  {busySubmit ? <Loader2 size={14} className="spin" /> : <Play size={14} />}
+                  开始任务
+                </button>
+              )}
             </div>
-          ) : (
-            logs.map((item) => (
-              <div key={item.id} className={`agent-log log-${item.level}`}>
-                <span className="agent-log-time">{new Date(item.at).toLocaleTimeString('zh-CN', { hour12: false })}</span>
-                <span className="agent-log-text">{item.message}</span>
-              </div>
-            ))
-          )}
-        </div>
-      </section>
-
-      {(result || error) && (
-        <section className={`agent-result ${error ? 'agent-result-error' : ''}`}>
-          <div className="agent-result-title">
-            {error ? <ShieldAlert size={14} /> : <Check size={15} />}
-            {error ? '停止原因' : '任务结果'}
           </div>
-          <p>{error || result}</p>
-        </section>
-      )}
+        </div>
+      </form>
 
       {confirmReq && (
         <Modal onClose={() => handleConfirm(false)} width={520} className="agent-confirm-modal" dismissable={false}>
@@ -483,7 +655,7 @@ export function AgentPanel({
             </div>
             <div className="modal-head-copy">
               <h2>Agent 请求执行操作</h2>
-              <p>逐步确认模式：请核对将要执行的精确动作内容，确认后才会发送到远程。</p>
+              <p>当前权限模式「{MODE_LABEL[effectiveMode]}」要求确认：请核对将要执行的精确动作内容，确认后才会发送到远程。</p>
             </div>
           </div>
           <div className="modal-body">

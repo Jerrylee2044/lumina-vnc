@@ -2,7 +2,7 @@ export type ViewMode = 'fit' | 'actual' | 'remote' | 'custom';
 export type ThemeMode = 'dark' | 'light' | 'system';
 export type AccentName = 'aurora' | 'ocean' | 'sunset' | 'emerald' | 'gold';
 export type SecurityMode = 'auto' | 'x509plain';
-export type AgentSafetyMode = 'readonly' | 'confirm' | 'auto';
+export type AgentSafetyMode = 'always' | 'necessary' | 'full';
 export type ConnectionAgentSafetyMode = 'inherit' | AgentSafetyMode;
 
 export type TransferProtocol = 'vnc' | 'rdp' | 'ssh';
@@ -631,12 +631,12 @@ export const DEFAULT_SETTINGS: Settings = {
   agentBaseUrl: '',
   agentModel: '',
   hasAgentApiKey: false,
-  agentMaxSteps: 12,
-  agentTimeoutSec: 300,
-  agentStepTimeoutSec: 60,
-  agentModelTimeoutSec: 90,
-  agentMaxTokens: 40000,
-  agentSafetyMode: 'confirm',
+  agentMaxSteps: 30,
+  agentTimeoutSec: 900,
+  agentStepTimeoutSec: 120,
+  agentModelTimeoutSec: 180,
+  agentMaxTokens: 120000,
+  agentSafetyMode: 'always',
   agentEnableOcr: true,
   agentEnableUia: true,
   agentVision: true,

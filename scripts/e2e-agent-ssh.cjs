@@ -162,7 +162,7 @@ function readBody(req) {
           agentBaseUrl: baseUrl,
           agentModel: 'mock-console-model',
           agentApiKey: 'sk-test-secret-key',
-          agentSafetyMode: 'auto',
+          agentSafetyMode: 'full',
           autoReconnect: false,
         }),
       { baseUrl: `http://127.0.0.1:${modelPort}/v1` }
@@ -211,10 +211,10 @@ function readBody(req) {
     );
     check(
       'Agent panel completes task and marks step as executed in console',
-      panelText.includes('已在控制台执行并确认输出') && panelText.includes('控制台') && panelText.includes('ssh_exec') && panelText.includes('已完成') && panelText.includes('自动执行'),
+      panelText.includes('已在控制台执行并确认输出') && panelText.includes('控制台') && panelText.includes('ssh_exec') && panelText.includes('已完成') && panelText.includes('完全自动'),
       panelText.slice(0, 220)
     );
-    check('auto mode allows read-only console command without confirmation modal', (await page.locator('.agent-confirm-modal').count()) === 0 && requestCount >= 2, `modelRequests=${requestCount}`);
+    check('full auto mode runs console command without confirmation modal', (await page.locator('.agent-confirm-modal').count()) === 0 && requestCount >= 2, `modelRequests=${requestCount}`);
     check('no unexpected console/page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
   } finally {
     try {

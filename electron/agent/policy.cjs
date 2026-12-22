@@ -314,9 +314,16 @@ function hashAction(name, args) {
   return crypto.createHash('sha256').update(canonical).digest('hex');
 }
 
+function normalizeSafetyMode(mode) {
+  if (mode === 'always' || mode === 'necessary' || mode === 'full') return mode;
+  if (mode === 'confirm' || mode === 'readonly') return 'always';
+  if (mode === 'auto') return 'full';
+  return 'always';
+}
+
 function evaluatePolicy(name, rawArgs, context = {}) {
   const args = rawArgs && typeof rawArgs === 'object' ? rawArgs : {};
-  const mode = ['readonly', 'confirm', 'auto'].includes(context.safetyMode) ? context.safetyMode : 'confirm';
+  const mode = normalizeSafetyMode(context.safetyMode);
   const baseRisk = TOOL_RISK[name] || 'medium';
   let risk = baseRisk;
   let blocked = false;
@@ -394,19 +401,15 @@ function evaluatePolicy(name, rawArgs, context = {}) {
   if (blocked) {
     allowed = false;
     requiresConfirm = false;
-  } else if (mode === 'readonly') {
-    if (risk !== 'read') {
-      allowed = false;
-      reason = `只读模式仅允许观察与查询操作：${summarizeAction(name, args)}`;
-    }
-  } else if (mode === 'confirm') {
+  } else if (mode === 'always') {
+    // 始终询问：只读观察自动执行，任何会改变远程状态的动作都需要确认。
     requiresConfirm = risk !== 'read';
-  } else if (mode === 'auto') {
-    const whitelisted = (SAFE_AUTO_TOOLS.has(name) && (risk === 'read' || risk === 'low')) || (name === 'ssh_exec' && risk === 'read') || (name === 'sftp_read' && risk === 'read');
-    if (!whitelisted) {
-      allowed = false;
-      reason = `自动执行模式仅允许白名单内低风险动作：${summarizeAction(name, args)}`;
-    }
+  } else if (mode === 'necessary') {
+    // 必要时询问：只读与低风险界面操作自动执行，命令/文件写入/特殊按键等按需确认。
+    requiresConfirm = risk === 'medium';
+  } else if (mode === 'full') {
+    // 完全自动：非高危动作全部自动执行；高危操作仍由风险分类器硬性拦截。
+    requiresConfirm = false;
   }
 
   const redactedArgs = redactDeep(args);
@@ -444,6 +447,7 @@ function createConfirmBinding(name, args) {
 
 module.exports = {
   TOOL_RISK,
+  normalizeSafetyMode,
   SAFE_AUTO_TOOLS,
   READ_ONLY_COMMANDS,
   isReadOnlyCommand,

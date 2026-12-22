@@ -478,6 +478,23 @@ export function SettingsModal({
                   </button>
                 )}
                 {agentSavedHint && <span className="agent-saved-hint">{agentSavedHint}</span>}
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={async () => {
+                    try {
+                      const entries = await window.lumina.agent.audit(5000);
+                      const text = entries.map((entry) => JSON.stringify(entry)).join('\n') + (entries.length ? '\n' : '');
+                      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+                      const res = await window.lumina.files.saveText(text || '{}\n', `lumina-agent-audit-${stamp}.jsonl`, 'jsonl');
+                      if (res.saved) onNotify(`审计日志已导出：${res.path}`, 'success');
+                    } catch (err) {
+                      onNotify(`导出审计日志失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+                    }
+                  }}
+                >
+                  导出审计日志
+                </button>
               </div>
               <p className="settings-note">
                 <Lock size={13} /> 支持任意 OpenAI 兼容的 chat/completions 接口与本地/自建模型端点；密钥使用现有系统密钥环加密保存，不会出现在日志、审计记录或提示词上下文中。
@@ -489,9 +506,9 @@ export function SettingsModal({
               <div className="segmented agent-safety-segmented">
                 {(
                   [
-                    ['readonly', '只读'],
-                    ['confirm', '逐步确认'],
-                    ['auto', '自动执行'],
+                    ['always', '始终询问'],
+                    ['necessary', '必要时询问'],
+                    ['full', '完全自动'],
                   ] as const
                 ).map(([mode, label]) => (
                   <button
@@ -505,7 +522,7 @@ export function SettingsModal({
                 ))}
               </div>
               <p className="settings-note">
-                只读模式仅允许观察与查询；逐步确认会为每个改变远程状态的动作弹出精确确认；自动执行只放行白名单内低风险动作。高危操作（递归删除、格式化/分区、关机重启、修改系统安全配置、读取凭据、路径越界等）在所有模式下都会被拦截。连接编辑器中可按连接覆盖此设置。
+                始终询问：所有会改变远程状态的动作都弹出精确确认，只读观察自动执行；必要时询问：只读与低风险界面操作自动执行，命令执行、文件写入与特殊按键按需确认；完全自动：非高危动作全部自动执行。高危操作（递归删除、格式化/分区、关机重启、修改系统安全配置、读取凭据、路径越界等）在所有模式下都会被风险分类器硬性拦截。连接编辑器中可按连接覆盖此设置。
               </p>
 
               <div className="settings-section-title" style={{ marginTop: 20 }}>

@@ -1098,9 +1098,9 @@ export function ConnectionModal({
                   {(
                     [
                       ['inherit', '跟随全局'],
-                      ['readonly', '只读'],
-                      ['confirm', '逐步确认'],
-                      ['auto', '自动执行'],
+                      ['always', '始终询问'],
+                      ['necessary', '必要时询问'],
+                      ['full', '完全自动'],
                     ] as [ConnectionAgentSafetyMode, string][]
                   ).map(([mode, label]) => (
                     <button
@@ -1114,7 +1114,7 @@ export function ConnectionModal({
                   ))}
                 </div>
                 <p className="field-hint">
-                  只读仅观察；逐步确认会为每个改变远程状态的动作弹出确认；自动执行只放行白名单内低风险动作，高危操作始终拦截。
+                  始终询问：所有改变远程状态的动作都需要确认；必要时询问：低风险界面操作自动执行，命令与文件操作按需确认；完全自动：非高危动作自动执行。高危操作始终拦截。
                 </p>
               </div>
               {form.protocol === 'vnc' && (

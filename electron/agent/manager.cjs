@@ -8,7 +8,7 @@ const { SshAgentAdapter } = require('./ssh-adapter.cjs');
 const { TerminalShellExecutor } = require('./terminal-adapter.cjs');
 const { RendererGuiBridge } = require('./gui-bridge.cjs');
 const { createAuditLogger } = require('./audit.cjs');
-const { defaultLocalRoots } = require('./policy.cjs');
+const { defaultLocalRoots, normalizeSafetyMode } = require('./policy.cjs');
 
 class AgentManager {
   constructor({ store, send, userDataDir, sshTerminalManager, sftpManager, agentRdpManager, app }) {
@@ -101,8 +101,8 @@ class AgentManager {
     const protocol = ['vnc', 'rdp', 'ssh'].includes(options.protocol) ? options.protocol : 'vnc';
     const agentConfig = this.store.getAgentConfig();
     const conn = connectionId && this.store ? this.store.listConnections().find((c) => c.id === connectionId) : null;
-    const override = conn && ['readonly', 'confirm', 'auto'].includes(conn.agentSafetyMode) ? conn.agentSafetyMode : null;
-    const safetyMode = override || (options.safetyMode && ['readonly', 'confirm', 'auto'].includes(options.safetyMode) ? options.safetyMode : agentConfig.safetyMode);
+    const override = conn && conn.agentSafetyMode && conn.agentSafetyMode !== 'inherit' ? normalizeSafetyMode(conn.agentSafetyMode) : null;
+    const safetyMode = override || normalizeSafetyMode(options.safetyMode || agentConfig.safetyMode);
     const secrets = this._secretsFor(connectionId, agentConfig);
     this.audit.secrets = []; // redaction is applied per-entry via explicit secrets below
     const audit = {
@@ -167,7 +167,7 @@ class AgentManager {
       baseUrl: agentConfig.baseUrl,
       model: agentConfig.model,
       apiKey: agentConfig.apiKey,
-      maxTokens: agentConfig.maxTokens ? Math.min(2048, Math.max(256, Number(agentConfig.maxTokens) > 2048 ? 2048 : Number(agentConfig.maxTokens))) : 1536,
+      maxTokens: 4096,
       timeoutMs: agentConfig.modelTimeoutSec * 1000,
     });
 
