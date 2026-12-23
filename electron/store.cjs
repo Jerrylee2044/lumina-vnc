@@ -24,7 +24,7 @@ const DEFAULT_SETTINGS = {
   agentModel: '',
   agentMaxSteps: 30,
   agentTimeoutSec: 900,
-  agentStepTimeoutSec: 120,
+  agentStepTimeoutSec: 180,
   agentModelTimeoutSec: 180,
   agentSafetyMode: 'always',
   agentEnableOcr: true,
@@ -216,8 +216,28 @@ class Store {
       history: path.join(dir, 'history.json'),
       knownHosts: path.join(dir, 'known_hosts.json'),
     };
-    this.settings = { ...DEFAULT_SETTINGS, ...readJson(this.files.settings, {}) };
+    const loadedSettings = readJson(this.files.settings, {});
+    this.settings = { ...DEFAULT_SETTINGS, ...loadedSettings };
     this.settings.agentSafetyMode = normalizeAgentSafetyMode(this.settings.agentSafetyMode, DEFAULT_SETTINGS.agentSafetyMode);
+    // Migrate the earlier conservative defaults for existing installs.
+    let migratedSettings = false;
+    if (Number(this.settings.agentMaxSteps) === 12) {
+      this.settings.agentMaxSteps = 30;
+      migratedSettings = true;
+    }
+    if (Number(this.settings.agentTimeoutSec) === 300) {
+      this.settings.agentTimeoutSec = 900;
+      migratedSettings = true;
+    }
+    if (Number(this.settings.agentStepTimeoutSec) === 60) {
+      this.settings.agentStepTimeoutSec = 180;
+      migratedSettings = true;
+    }
+    if (Number(this.settings.agentModelTimeoutSec) === 90) {
+      this.settings.agentModelTimeoutSec = 180;
+      migratedSettings = true;
+    }
+    if (migratedSettings) writeJson(this.files.settings, this.settings);
     const loadedConnections = readJson(this.files.connections, []);
     this.connections = Array.isArray(loadedConnections)
       ? loadedConnections

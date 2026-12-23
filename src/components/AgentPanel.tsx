@@ -67,7 +67,7 @@ interface ConfirmRequestView {
 const RISK_LABEL: Record<string, string> = {
   read: '只读',
   low: '低风险',
-  medium: '需确认',
+  medium: '中风险',
   high: '高风险',
 };
 

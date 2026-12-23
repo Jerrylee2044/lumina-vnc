@@ -632,7 +632,7 @@ export const DEFAULT_SETTINGS: Settings = {
   hasAgentApiKey: false,
   agentMaxSteps: 30,
   agentTimeoutSec: 900,
-  agentStepTimeoutSec: 120,
+  agentStepTimeoutSec: 180,
   agentModelTimeoutSec: 180,
   agentSafetyMode: 'always',
   agentEnableOcr: true,
