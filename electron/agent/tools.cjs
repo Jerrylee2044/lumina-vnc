@@ -6,7 +6,7 @@ const { resolveLocalPath } = require('./policy.cjs');
 const TOOL_DEFINITIONS = [
   {
     name: 'ssh_exec',
-    description: '在远程主机执行一条 shell 命令并返回退出码、stdout、stderr。优先用只读命令观察；写操作会经过安全策略确认。',
+    description: '在远程主机执行一条 shell 命令并返回退出码、stdout、stderr，默认超时 20 秒（可传 timeout_ms 最大 120000）。下载/校验/压缩等耗时命令请后台运行：用分号分隔 `cd 目录; nohup 命令 </dev/null >日志 2>&1 & echo $!`，避免 `cd ... && nohup ... &` 让后台子 shell 持有 SSH 通道导致超时；之后用短 sleep 轮询日志。',
     parameters: {
       type: 'object',
       properties: {
@@ -384,6 +384,14 @@ class ToolRouter {
           }
           const stdout = truncateText(res.stdout, 12000);
           const stderr = truncateText(res.stderr, 6000);
+          let errorText = res.success ? '' : res.error || res.stderr || '命令执行失败';
+          if (!res.success && res.timedOut) {
+            if (/nohup|\bsha256sum\b|\bmd5sum\b|&\s*$/.test(command)) {
+              errorText += '；提示：后台任务请使用分号分隔，例如 `cd 目录; nohup 命令 </dev/null >日志 2>&1 & echo $!`，避免 `cd ... && nohup ... &` 让子 shell 持有 SSH 通道导致超时；大文件校验请后台运行并用短轮询查看日志。';
+            } else {
+              errorText += '；若命令确实耗时较长，请设置 timeout_ms（最大 120000）或改为后台运行并使用短轮询。';
+            }
+          }
           return normalizeResult(name, {
             success: Boolean(res.success),
             exitCode: res.exitCode,
@@ -391,8 +399,9 @@ class ToolRouter {
             stderr: stderr.text,
             truncated: Boolean(res.truncated || stdout.truncated || stderr.truncated),
             durationMs: res.durationMs,
+            timedOut: Boolean(res.timedOut),
             executedIn: res.executedIn || 'exec',
-            error: res.success ? '' : res.error || res.stderr || '命令执行失败',
+            error: errorText,
           });
         }
         case 'ssh_system_status': {

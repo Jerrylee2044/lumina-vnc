@@ -433,6 +433,78 @@ async function main() {
       check('max steps is customizable up to 2000', maxStepsRuntime.maxSteps === 2000 && customStepsRuntime.maxSteps === 1500, JSON.stringify({ clamp: maxStepsRuntime.maxSteps, custom: customStepsRuntime.maxSteps }));
     }
 
+    /* ---------------- efficiency: parallel read-only tools & soft command exit failures ---------------- */
+    {
+      let concurrent = 0;
+      let maxConcurrent = 0;
+      const slowRead = (ms) =>
+        new Promise((resolve) =>
+          setTimeout(() => {
+            concurrent += 1;
+            maxConcurrent = Math.max(maxConcurrent, concurrent);
+            setTimeout(() => {
+              concurrent -= 1;
+              resolve({ success: true, stdout: 'ok', exitCode: 0, stderr: '' });
+            }, ms);
+          }, 5)
+        );
+      const parallelRun = makeRuntime({
+        script: [
+          {
+            toolCalls: [
+              { id: 'p_status', name: 'ssh_system_status', args: {} },
+              { id: 'p_exec', name: 'ssh_exec', args: { command: 'df -h' } },
+            ],
+          },
+          { content: '并行观察完成。', toolCalls: [] },
+        ],
+        handlers: {
+          ssh_system_status: () => slowRead(80),
+          ssh_exec: () => slowRead(80),
+        },
+        settings: { safetyMode: 'always' },
+      });
+      const t0 = Date.now();
+      const parallelRes = await parallelRun.runtime.run('并行观察');
+      const parallelMs = Date.now() - t0;
+      check(
+        'multiple independent read-only SSH tools in one step execute concurrently',
+        parallelRes.status === 'done' && maxConcurrent === 2 && parallelMs < 150 && parallelRun.modelCalls.length === 2,
+        JSON.stringify({ status: parallelRes.status, maxConcurrent, parallelMs })
+      );
+
+      const softFail = makeRuntime({
+        script: [
+          { toolCalls: [{ name: 'ssh_exec', args: { command: 'grep a /tmp/a' } }] },
+          { toolCalls: [{ name: 'ssh_exec', args: { command: 'grep b /tmp/a' } }] },
+          { toolCalls: [{ name: 'ssh_exec', args: { command: 'grep c /tmp/a' } }] },
+          { content: '命令返回非零退出码但任务完成。', toolCalls: [] },
+        ],
+        handlers: { ssh_exec: () => ({ success: false, exitCode: 1, stdout: '', stderr: '', error: '命令退出码 1' }) },
+        settings: { safetyMode: 'always' },
+      });
+      const softRes = await softFail.runtime.run('检查内容');
+      check(
+        'ordinary non-zero command exit codes do not count toward the hard failure stop threshold',
+        softRes.status === 'done' && softFail.calls.length === 3 && !softRes.error.includes('连续失败'),
+        JSON.stringify({ status: softRes.status, calls: softFail.calls.length, error: softRes.error })
+      );
+
+      const { ToolRouter } = require('../electron/agent/tools.cjs');
+      const timeoutRouter = new ToolRouter({
+        sshProvider: async () => ({
+          exec: async () => ({ success: false, exitCode: null, timedOut: true, stdout: '', stderr: '', error: '命令执行超时（20 秒）' }),
+        }),
+        localRoots: [tmpDir],
+      });
+      const hintRes = await timeoutRouter.execute('ssh_exec', { command: 'cd /tmp && nohup sha256sum big.iso </dev/null >/tmp/log 2>&1 & echo $!' });
+      check(
+        'background/checksum command timeout returns actionable hint about cd && nohup subshell holding the channel',
+        !hintRes.success && hintRes.timedOut === true && hintRes.error.includes('分号') && hintRes.error.includes('nohup'),
+        hintRes.error
+      );
+    }
+
     /* ---------------- failure threshold, invalid model output ---------------- */
     {
       const failing = makeRuntime({

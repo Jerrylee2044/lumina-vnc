@@ -53,7 +53,7 @@ function parseProcessOutput(stdout) {
       mem: Number(m[5]),
       state: m[6],
       name: m[7],
-      command: m[8],
+      command: m[8].slice(0, 160),
     });
   }
   return processes;
@@ -183,13 +183,13 @@ class SshAgentAdapter {
         if (signal && onAbort) signal.removeEventListener('abort', onAbort);
         resolve({ ...result, stdout, stderr, truncated, durationMs: Date.now() - started });
       };
-      const abort = (reason) => {
+      const abort = (reason, timedOut = false) => {
         try {
           streamRef?.close?.();
         } catch {}
-        finish({ success: false, exitCode: null, error: reason });
+        finish({ success: false, exitCode: null, error: reason, timedOut });
       };
-      timer = setTimeout(() => abort(`命令执行超时（${Math.max(1, Math.round(timeoutMs / 1000))} 秒）`), Math.max(100, timeoutMs));
+      timer = setTimeout(() => abort(`命令执行超时（${Math.max(1, Math.round(timeoutMs / 1000))} 秒）`, true), Math.max(100, timeoutMs));
       if (signal) {
         if (signal.aborted) {
           abort('任务已取消');
@@ -247,7 +247,7 @@ class SshAgentAdapter {
   async systemStatus({ signal } = {}) {
     const res = await this.exec(buildStatusCommand(), { timeoutMs: 10000, signal });
     if (!res.success) return { success: false, error: res.error || res.stderr || '采集系统状态失败' };
-    return { success: true, ...parseStatusOutput(res.stdout), raw: res.stdout.slice(0, 4000) };
+    return { success: true, ...parseStatusOutput(res.stdout) };
   }
 
   async listProcesses({ limit = 30, signal } = {}) {

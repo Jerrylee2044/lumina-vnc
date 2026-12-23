@@ -39,7 +39,7 @@ class TerminalShellExecutor {
     if (!res.success) {
       return { success: false, error: res.error || '采集系统状态失败', executedIn: 'terminal', terminalUnavailable: Boolean(res.terminalUnavailable) };
     }
-    return { success: true, ...parseStatusOutput(res.stdout), raw: res.stdout.slice(0, 4000), executedIn: 'terminal' };
+    return { success: true, ...parseStatusOutput(res.stdout), executedIn: 'terminal' };
   }
 
   async listProcesses({ limit = 30, signal } = {}) {

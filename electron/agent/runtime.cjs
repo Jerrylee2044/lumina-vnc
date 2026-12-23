@@ -73,7 +73,7 @@ function buildSystemPrompt(session, settings = {}) {
     'Harness 识别与控制流程：Windows RDP 优先调用 ui_snapshot 获取 UI Automation 元素引用（@eN）与带标注截图，再用 ui_click / ui_fill / ui_toggle / ui_select / ui_expand 按引用操作；查找文字用 locate_text（@tN）；等待加载、弹窗或文本出现用 ui_wait（text/stable/change/element/time）；看不清细节用 gui_inspect（可传 ref 或区域）放大查看。其他协议先 ui_snapshot 获取带坐标网格的截图，再用 gui_click 坐标操作。每次动作后系统会自动截图验证并给出 changed=true/false；若 changed=false 不要假定成功，应重新观察或调整策略。',
     '安全原则：不尝试提权，不修改系统安全配置，不读取或泄露凭据、私钥、令牌；删除、格式化、关机等高风险动作会被拦截。需要确认时等待用户决定，被拒绝后应重新规划或结束。',
     '处理大段文本或大文件写入（例如数百首诗、长脚本、长配置）：优先使用 sftp_write 分块写入并用 append=true 逐段追加，每次控制在一两千字左右；避免用超长 ssh_exec heredoc 写文件。每写完一块检查成功状态，全部完成后用 sftp_list 检查目标目录中的文件与大小作为验证证据，不要反复提交相同内容。',
-    '长耗时任务（下载大文件、安装、构建等）：不要把耗时命令放在前台等待。后台启动时务必重定向三个标准流并输出进程号，例如 `nohup <命令> </dev/null >/路径/task.log 2>&1 & echo $!`，然后使用短命令（`ps -p <PID>`、`tail -n 20 日志`、`ls -l`）配合不超过 10 秒的短 sleep 轮询进度；不要执行超过 30 秒的 sleep 或超长前台命令。若某条命令确实需要更长时间，可设置 timeout_ms（最大 120000）；单次工具超时会返回失败结果，你可以继续观察后重新规划，不需要放弃任务。',
+    '长耗时任务（下载大文件、sha256sum/md5sum 校验、安装、构建、压缩解压等）：不要把耗时命令放在前台等待。后台启动时务必重定向三个标准流并输出进程号，例如 `cd /路径; nohup <命令> </dev/null >/路径/task.log 2>&1 & echo $!`（用分号分隔 cd 与 nohup，不要用 `cd ... && nohup ... &`，否则后台子 shell 会持有 SSH 通道导致误超时），然后使用短命令（`ps -p <PID>`、`tail -n 20 日志`、`ls -l`）配合不超过 10 秒的短 sleep 轮询进度；不要执行超过 30 秒的 sleep 或超长前台命令。若某条命令确实需要更长时间，可设置 timeout_ms（最大 120000）；单次工具超时会返回失败结果，你可以继续观察后重新规划，不需要放弃任务。',
     '任务收尾原则：如果用户的问题只需要信息（例如“下载到哪个路径”），一旦从已观察结果中获得确切答案就立即给出最终回答并结束，不要把“顺便打开目录”等可选的附加动作做成无限尝试；附加动作最多尝试 2–3 次，失败后明确告知用户已获得的答案与未完成的可选动作。',
     '避免盲目循环：每 3–5 步回顾整体目标与已有证据；VNC 或没有 UI Automation/OCR 引用的画面不要连续盲猜坐标点击，优先使用截图确认、SSH 命令或直接汇报；不要反复执行雷同的探测命令。',
     '若证据不足或工具失败，说明原因并重新观察后再尝试；连续失败或任务无法完成时如实汇报。',
@@ -281,6 +281,7 @@ function createModelClient({ baseUrl, model, apiKey, fetchImpl, maxTokens = 2048
 const ACT_TOOL_RE = /^(gui_click|gui_move|gui_scroll|gui_type|gui_key|gui_chord|gui_clipboard_set|sftp_write|sftp_upload|sftp_download|ssh_exec|ui_click|ui_fill|ui_toggle|ui_select|ui_expand|ui_focus_window)$/;
 const GUI_ACT_TOOL_RE = /^(gui_click|gui_move|gui_scroll|gui_type|gui_key|gui_chord|gui_clipboard_set|ui_click|ui_fill|ui_toggle|ui_select|ui_expand|ui_focus_window)$/;
 const CHANGE_SENSITIVE_RE = /^(gui_click|gui_type|gui_key|gui_chord|ui_click|ui_fill|ui_toggle|ui_select|ui_expand|ui_focus_window)$/;
+const PARALLEL_READ_TOOLS = new Set(['ssh_system_status', 'ssh_list_processes', 'ssh_exec', 'observe_terminal', 'sftp_list', 'sftp_read']);
 
 class AgentRuntime {
   constructor(deps = {}) {
@@ -471,6 +472,70 @@ class AgentRuntime {
           })),
         });
 
+        const precomputedResults = new Map();
+        if (calls.length > 1) {
+          let canParallel = true;
+          const argsByCall = new Map();
+          for (const c of calls) {
+            const probeArgs = { ...c.args };
+            let decision;
+            try {
+              decision = evaluatePolicy(c.name, { ...probeArgs }, {
+                safetyMode: this.safetyMode,
+                localRoots: this.settings.localRoots,
+              });
+            } catch {
+              canParallel = false;
+              break;
+            }
+            if (
+              !PARALLEL_READ_TOOLS.has(c.name) ||
+              !decision.allowed ||
+              decision.requiresConfirm ||
+              decision.risk !== 'read'
+            ) {
+              canParallel = false;
+              break;
+            }
+            argsByCall.set(c.id, probeArgs);
+          }
+          if (canParallel) {
+            await Promise.all(
+              calls.map(async (c) => {
+                const pArgs = argsByCall.get(c.id);
+                const toolAbort = new AbortController();
+                const onTaskAbort = () => toolAbort.abort();
+                if (signal.aborted) toolAbort.abort();
+                else signal.addEventListener('abort', onTaskAbort, { once: true });
+                try {
+                  const res = await withTimeout(
+                    Promise.resolve().then(() => this.tools.execute(c.name, pArgs, { signal: toolAbort.signal, step: stepCount, parallel: true })),
+                    this.stepTimeoutMs,
+                    signal,
+                    `工具 ${c.name} 执行超时（${Math.max(1, Math.round(this.stepTimeoutMs / 1000))} 秒）`,
+                    () => toolAbort.abort()
+                  );
+                  let normalized = res && typeof res === 'object' ? { ...res } : { success: false, error: '工具未返回有效结果' };
+                  if (typeof normalized.success !== 'boolean') normalized.success = !normalized.error;
+                  if (normalized.error == null) normalized.error = '';
+                  precomputedResults.set(c.id, normalized);
+                } catch (err) {
+                  if (err instanceof AgentStopError && err.code === 'timeout') {
+                    precomputedResults.set(c.id, { success: false, timedOut: true, error: err.message });
+                  } else if (err instanceof AgentCancelledError || signal.aborted) {
+                    precomputedResults.set(c.id, { success: false, error: '任务已取消' });
+                  } else {
+                    precomputedResults.set(c.id, { success: false, error: redactString(err && err.message ? err.message : String(err)) });
+                  }
+                } finally {
+                  signal.removeEventListener('abort', onTaskAbort);
+                }
+              })
+            );
+            checkCancel();
+          }
+        }
+
         const pendingToolMessages = [];
         const pendingVisualMessages = [];
 
@@ -614,6 +679,9 @@ class AgentRuntime {
               }
             }
 
+            if (!result && precomputedResults.has(call.id)) {
+              result = precomputedResults.get(call.id);
+            }
             if (!result) {
               const argsKey = canonicalArgsKey(call.name, execArgs);
               const isReadTool = decision && decision.risk === 'read';
@@ -830,8 +898,12 @@ class AgentRuntime {
           }
 
           const ok = Boolean(safeResult.success);
+          const softCommandFailure =
+            !ok &&
+            typeof safeResult.exitCode === 'number' &&
+            !safeResult.timedOut;
           if (ok) consecutiveFailures = 0;
-          else consecutiveFailures += 1;
+          else if (!softCommandFailure) consecutiveFailures += 1;
           this._emit({
             type: 'step',
             step: stepCount,

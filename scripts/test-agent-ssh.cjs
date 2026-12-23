@@ -164,7 +164,7 @@ const check = (name, cond, extra = '') => {
 
   const started = Date.now();
   const timeoutRes = await adapter.exec('hang-command', { timeoutMs: 150 });
-  check('SSH command timeout aborts execution and returns clear error', timeoutRes.success === false && timeoutRes.error.includes('超时') && Date.now() - started < 2000, JSON.stringify({ error: timeoutRes.error, ms: Date.now() - started }));
+  check('SSH command timeout aborts execution and returns clear error', timeoutRes.success === false && timeoutRes.timedOut === true && timeoutRes.error.includes('超时') && Date.now() - started < 2000, JSON.stringify({ error: timeoutRes.error, ms: Date.now() - started, timedOut: timeoutRes.timedOut }));
 
   const controller = new AbortController();
   const cancelPromise = adapter.exec('hang-again', { timeoutMs: 5000, signal: controller.signal });
