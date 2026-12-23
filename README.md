@@ -7,7 +7,7 @@
 ![Electron](https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white)
 ![noVNC](https://img.shields.io/badge/noVNC-1.7-6c63ff.svg)
-![Version](https://img.shields.io/badge/version-1.3.3-8b7bff.svg)
+![Version](https://img.shields.io/badge/version-1.3.4-8b7bff.svg)
 
 Lumina VNC 是一款基于 **Electron + React + noVNC + Guacamole/FreeRDP + IronRDP + xterm.js** 的现代远程连接客户端，支持 VNC、RDP（Windows 远程桌面）、SSH（交互式终端）与 SFTP，并内置 **远程会话 Agent** 自动化能力。它把命令行工具的强大能力装进一个精致、顺手的桌面应用：多标签会话、X509Plain/TLS、SSH 终端、跳板机、主机指纹校验、一键初始化远程桌面、远程资源监控、SFTP、灵活缩放与画质控制、剪贴板同步、全分辨率截图、WebM / asciicast 会话录制、命令面板、主题系统，以及可观察、可计划、可确认、可审计的远程任务自动化。
 
@@ -217,8 +217,8 @@ npm run dist:dir          # 生成 release/linux-unpacked
 ### 构建 Debian 安装包
 
 ```bash
-npm run dist:deb          # 生成 release/Lumina-VNC-1.3.3-amd64.deb
-sudo dpkg -i release/Lumina-VNC-1.3.3-amd64.deb
+npm run dist:deb          # 生成 release/Lumina-VNC-1.3.4-amd64.deb
+sudo dpkg -i release/Lumina-VNC-1.3.4-amd64.deb
 ```
 
 Debian/Ubuntu 系也可直接从 GitHub Releases 下载 `.deb` 安装包。
@@ -235,14 +235,14 @@ Debian/Ubuntu 系也可直接从 GitHub Releases 下载 `.deb` 安装包。
 ./scripts/uninstall-local.sh
 ```
 
-> 打包便携版 AppImage：`npm run dist`，产物位于 `release/Lumina-VNC-1.3.3-x86_64.AppImage`；Debian 安装包使用 `npm run dist:deb`（需要网络下载 electron-builder 的打包工具）。
+> 打包便携版 AppImage：`npm run dist`，产物位于 `release/Lumina-VNC-1.3.4-x86_64.AppImage`；Debian 安装包使用 `npm run dist:deb`（需要网络下载 electron-builder 的打包工具）。
 
 ### 构建 Windows 安装包
 
 在 Linux 上可直接交叉构建 Windows x64 NSIS 安装器：
 
 ```bash
-npm run dist:win          # 生成 release/Lumina-VNC-Setup-1.3.3-x64.exe
+npm run dist:win          # 生成 release/Lumina-VNC-Setup-1.3.4-x64.exe
 ```
 
 安装器支持自选安装目录、桌面快捷方式与开始菜单快捷方式，未配置代码签名证书时 Windows 可能显示 SmartScreen 提示。
@@ -538,13 +538,13 @@ npm run test:monitor       # 模拟 SSH 服务器：远程资源监控采集、�
 npm run test:rdp           # RDP 连接表单、凭据保存、错误提示与连接流程（6 项）
 npm run test:rdp-agent     # Windows 版 agent-rdp RDP 引擎：画面、输入、剪贴板、特殊按键与错误提示（8 项）
 npm run test:ssh           # SSH 终端：指纹确认、xterm 交互、重连、SFTP、广播输入、跳板机（14 项）
-npm run test:agent-core    # Agent 运行时与权限模式/安全策略：循环/取消/超时/坐标换算/风险拦截/确认绑定/脱敏/大文件分块写入/无 Token 预算上限（44 项）
+npm run test:agent-core    # Agent 运行时与权限模式/安全策略：循环/取消/超时/坐标换算/风险拦截/确认绑定/脱敏/大文件分块写入/无 Token 预算上限/多工具消息顺序（45 项）
 npm run test:agent-ssh     # Agent SSH 适配器与可见控制台执行：命令/诊断/超时/取消/路由（14 项）
 npm run test:agent         # 会话 Agent 端到端：设置、面板、确认弹窗、GUI 观察→点击→验证、日志导出、取消与审计（15 项）
 npm run test:agent-console # 会话 Agent SSH 控制台端到端：命令在终端中可见执行、输出实时渲染与面板标记（4 项）
 npm run test:provision     # 一键初始化远程桌面端到端测试（需要可 SSH 登录的测试目标）
 npm run test:packaged      # 已安装的打包版本冒烟测试（3 项，需先 install-local.sh）
-npm test                   # 十二项串行执行（共 194 项）
+npm test                   # 十二项串行执行（共 195 项）
 npm run mock-vnc -- --port 5901 --auth vnc --fail-first
 ```
 

@@ -49,6 +49,22 @@ function readBody(req) {
     requests.push(body);
     authHeaders.push(String(req.headers.authorization || ''));
     const messages = Array.isArray(body.messages) ? body.messages : [];
+    for (let i = 0; i < messages.length; i += 1) {
+      const msg = messages[i];
+      if (msg.role === 'assistant' && Array.isArray(msg.tool_calls) && msg.tool_calls.length) {
+        const ids = new Set(msg.tool_calls.map((tc) => tc.id));
+        let j = i + 1;
+        while (j < messages.length && messages[j].role === 'tool') {
+          ids.delete(messages[j].tool_call_id);
+          j += 1;
+        }
+        if (ids.size > 0) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: "An assistant message with 'tool_calls' must be followed by tool messages responding to each 'tool_call_id'." } }));
+          return;
+        }
+      }
+    }
     const firstUser = messages.find((m) => m.role === 'user' && typeof m.content === 'string');
     const task = firstUser ? firstUser.content : '';
     if (task.includes('取消任务测试')) {

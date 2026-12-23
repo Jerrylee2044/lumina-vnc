@@ -210,6 +210,45 @@ async function main() {
       check('actions include automatic verification evidence', toolMsg && toolMsg.content.includes('verification') && toolMsg.content.includes('observed'), toolMsg ? toolMsg.content.slice(0, 120) : '');
     }
 
+    /* ---------------- multiple tool calls + visual message ordering ---------------- */
+    {
+      const multi = makeRuntime({
+        script: [
+          {
+            toolCalls: [
+              { id: 'call_shot', name: 'gui_screenshot', args: {} },
+              { id: 'call_status', name: 'ssh_system_status', args: {} },
+            ],
+          },
+          { content: '已同时完成截图与系统状态观察。', toolCalls: [] },
+        ],
+        handlers: {
+          ssh_system_status: () => ({ success: true, hostname: 'mock-host' }),
+        },
+        settings: { safetyMode: 'full', vision: true },
+        session: { protocol: 'vnc' },
+      });
+      const res = await multi.runtime.run('同时观察画面和系统状态');
+      const secondCallMessages = multi.modelCalls[1] ? multi.modelCalls[1].messages : [];
+      const assistantIdx = secondCallMessages.findIndex(
+        (m) => m.role === 'assistant' && Array.isArray(m.tool_calls) && m.tool_calls.length === 2
+      );
+      const after = assistantIdx >= 0 ? secondCallMessages.slice(assistantIdx + 1) : [];
+      const firstTwo = after.slice(0, 2);
+      const toolIds = firstTwo.map((m) => (m.role === 'tool' ? m.tool_call_id : null));
+      const visualAfterTools = after.slice(2).some((m) => m.role === 'user' && Array.isArray(m.content) && m.content.some((part) => part.type === 'image_url'));
+      check(
+        'multiple tool results stay contiguous before screenshot visual messages',
+        res.status === 'done' &&
+          assistantIdx >= 0 &&
+          firstTwo.every((m) => m.role === 'tool') &&
+          toolIds.includes('call_shot') &&
+          toolIds.includes('call_status') &&
+          visualAfterTools,
+        JSON.stringify({ status: res.status, assistantIdx, firstTwo: firstTwo.map((m) => m.role), ids: toolIds })
+      );
+    }
+
     /* ---------------- screenshot coordinate mapping and auto verification ---------------- */
     {
       const { runtime, calls, modelCalls } = makeRuntime({

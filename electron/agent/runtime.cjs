@@ -463,6 +463,9 @@ class AgentRuntime {
           })),
         });
 
+        const pendingToolMessages = [];
+        const pendingVisualMessages = [];
+
         for (let callIndex = 0; callIndex < calls.length; callIndex += 1) {
           const call = calls[callIndex];
           checkCancel();
@@ -749,10 +752,10 @@ class AgentRuntime {
           if (typeof modelResult.image === 'string') delete modelResult.image;
           if (typeof modelResult.screenshot === 'string') delete modelResult.screenshot;
           const toolText = truncateText(JSON.stringify(modelResult), 8000).text;
-          messages.push({ role: 'tool', tool_call_id: call.id, content: toolText });
+          pendingToolMessages.push({ role: 'tool', tool_call_id: call.id, content: toolText });
           if (image && this.vision) {
             const meta = lastShot.metadata || {};
-            messages.push({
+            pendingVisualMessages.push({
               role: 'user',
               content: [
                 {
@@ -764,7 +767,7 @@ class AgentRuntime {
             });
           }
           if (verifyImage && this.vision) {
-            messages.push({
+            pendingVisualMessages.push({
               role: 'user',
               content: [
                 { type: 'text', text: '动作后已自动重新观察并截取以下真实画面作为验证证据，请据此判断操作是否达成预期。' },
@@ -810,6 +813,10 @@ class AgentRuntime {
             throw new AgentStopError('连续失败达到阈值（3 次），已停止任务以避免继续无效或危险操作', 'failure_threshold');
           }
         }
+        // OpenAI-compatible APIs require every tool message for an assistant
+        // tool_calls turn to appear contiguously before any user/image message.
+        if (pendingToolMessages.length) messages.push(...pendingToolMessages);
+        if (pendingVisualMessages.length) messages.push(...pendingVisualMessages);
         checkDeadline();
       }
       if (!settled) {
