@@ -137,7 +137,7 @@ export function AgentPanel({
 
   const pushLog = useCallback((level: string, message: string) => {
     logSeqRef.current += 1;
-    setLogs((prev) => [...prev.slice(-199), { id: logSeqRef.current, level, message, at: Date.now() }]);
+    setLogs((prev) => [...prev.slice(-499), { id: logSeqRef.current, level, message, at: Date.now() }]);
   }, []);
 
   useEffect(() => {
@@ -219,7 +219,7 @@ export function AgentPanel({
             };
             if (found >= 0) next[found] = { ...next[found], ...entry };
             else next.push(entry);
-            return next.slice(-80);
+            return next.slice(-300);
           });
           break;
         }

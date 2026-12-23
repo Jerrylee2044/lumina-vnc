@@ -567,7 +567,7 @@ export function HomeView({
           </div>
 
           <footer className="home-footer">
-            <span>Lumina {appInfo?.version || '1.4.2'}</span>
+            <span>Lumina {appInfo?.version || '1.4.3'}</span>
             <span>·</span>
             <span>Electron {appInfo?.electron || '—'}</span>
             <span>·</span>

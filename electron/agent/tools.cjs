@@ -2,6 +2,7 @@ const path = require('path');
 const os = require('os');
 const { truncateText, redactDeep, redactString } = require('./redact.cjs');
 const { resolveLocalPath } = require('./policy.cjs');
+const { buildOpenDirectoryCommand, parseOpenResult } = require('./desktop-open.cjs');
 
 const TOOL_DEFINITIONS = [
   {
@@ -91,6 +92,17 @@ const TOOL_DEFINITIONS = [
         localPath: { type: 'string', description: '本机保存路径，可省略' },
       },
       required: ['remotePath'],
+    },
+  },
+  {
+    name: 'open_remote_directory',
+    description: '在远程 Linux 图形桌面（VNC/RDP/SSH 会话且配置了 SSH 通道）中打开指定目录或文件所在目录：自动探测桌面会话的 DISPLAY / DBUS / XAUTHORITY 并调用文件管理器或 xdg-open。用户说“打开目录/打开文件夹/打开所在位置”时直接调用一次即可，无需用 ssh_exec 手工探测 X11、窗口管理器或文件管理器。',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: '远程目录或文件路径（支持 ~ 开头；传入文件时会打开其所在目录）' },
+      },
+      required: ['path'],
     },
   },
   {
@@ -431,6 +443,38 @@ class ToolRouter {
             res = { ...res, executedIn: 'exec' };
           }
           return normalizeResult(name, res);
+        }
+        case 'open_remote_directory': {
+          const targetPath = String(a.path || '').trim();
+          if (!targetPath) return normalizeResult(name, { success: false, error: '缺少要打开的目录路径' });
+          const adapter = await this._ssh();
+          const res = await adapter.exec(buildOpenDirectoryCommand(targetPath), { timeoutMs: 25000, signal });
+          const parsed = parseOpenResult(res.stdout);
+          const inner = parsed.result || {};
+          const dir = inner.dir || parsed.dir || targetPath;
+          if (res.success && inner.success) {
+            return normalizeResult(name, {
+              success: true,
+              opened: true,
+              path: dir,
+              target: inner.target || targetPath,
+              display: inner.display || '',
+              source: inner.source || '',
+              command: inner.command || '',
+              attempts: inner.attempts || 0,
+              executedIn: 'exec',
+            });
+          }
+          return normalizeResult(name, {
+            success: false,
+            opened: false,
+            path: dir,
+            target: inner.target || targetPath,
+            error: inner.error || res.error || '打开远程目录失败',
+            tried: Array.isArray(inner.tried) ? inner.tried : undefined,
+            output: parsed.output ? truncateText(parsed.output, 1200).text : undefined,
+            executedIn: 'exec',
+          });
         }
         case 'observe_terminal': {
           if (this.terminalProvider) {

@@ -75,6 +75,7 @@ function buildSystemPrompt(session, settings = {}) {
     '处理大段文本或大文件写入（例如数百首诗、长脚本、长配置）：优先使用 sftp_write 分块写入并用 append=true 逐段追加，每次控制在一两千字左右；避免用超长 ssh_exec heredoc 写文件。每写完一块检查成功状态，全部完成后用 sftp_list 检查目标目录中的文件与大小作为验证证据，不要反复提交相同内容。',
     '长耗时任务（下载大文件、sha256sum/md5sum 校验、安装、构建、压缩解压等）：不要把耗时命令放在前台等待。后台启动时务必重定向三个标准流并输出进程号，例如 `cd /路径; nohup <命令> </dev/null >/路径/task.log 2>&1 & echo $!`（用分号分隔 cd 与 nohup，不要用 `cd ... && nohup ... &`，否则后台子 shell 会持有 SSH 通道导致误超时），然后使用短命令（`ps -p <PID>`、`tail -n 20 日志`、`ls -l`）配合不超过 10 秒的短 sleep 轮询进度；不要执行超过 30 秒的 sleep 或超长前台命令。若某条命令确实需要更长时间，可设置 timeout_ms（最大 120000）；单次工具超时会返回失败结果，你可以继续观察后重新规划，不需要放弃任务。',
     '任务收尾原则：如果用户的问题只需要信息（例如“下载到哪个路径”），一旦从已观察结果中获得确切答案就立即给出最终回答并结束，不要把“顺便打开目录”等可选的附加动作做成无限尝试；附加动作最多尝试 2–3 次，失败后明确告知用户已获得的答案与未完成的可选动作。',
+    '打开远程目录：当用户要求“打开目录/打开文件夹/打开所在位置”且本会话配置了 SSH 通道时，直接调用 open_remote_directory(path) 一次完成（自动探测桌面会话的 DISPLAY/DBUS/XAUTHORITY 并调用文件管理器或 xdg-open）；不要用 ssh_exec 反复手工探测 X11、窗口管理器、nemo/nautilus 或 display。若返回失败，最多更换目标路径重试 1 次，然后把目录路径与失败原因告知用户，不要陷入多轮探测循环。',
     '避免盲目循环：每 3–5 步回顾整体目标与已有证据；VNC 或没有 UI Automation/OCR 引用的画面不要连续盲猜坐标点击，优先使用截图确认、SSH 命令或直接汇报；不要反复执行雷同的探测命令。',
     '若证据不足或工具失败，说明原因并重新观察后再尝试；连续失败或任务无法完成时如实汇报。',
     '最终回答使用简洁的中文，说明已完成什么、验证证据与任何未完成的部分。',
@@ -416,6 +417,12 @@ class AgentRuntime {
         checkCancel();
         checkDeadline();
         stepCount += 1;
+        if (stepCount > 1 && (stepCount - 1) % 12 === 0) {
+          messages.push({
+            role: 'user',
+            content: `进度检查（第 ${stepCount}/${this.maxSteps} 步）：如果已获得用户所需的确切信息，请立即给出最终回答并结束；否则请聚焦最短可行路径，停止无关或重复的探测。`,
+          });
+        }
         this._log('info', `第 ${stepCount} 步：模型正在分析…`, { step: stepCount });
         const compacted = compactMessages(messages);
         const response = await withAbort(

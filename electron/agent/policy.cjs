@@ -26,8 +26,8 @@ const HIGH_RISK_PATTERNS = [
   { re: /\b(restart-computer|stop-computer|shutdown\.exe)\b/i, reason: '禁止关机或重启' },
   { re: /\bsystemctl\s+(reboot|poweroff|halt|kexec)\b/i, reason: '禁止关机或重启' },
   { re: /\bsystemctl\s+(stop|disable|mask)\s+[^\n]*(sshd|\bssh\b|firewalld|\bufw\b|apparmor|auditd|ebtables|nftables)\b/i, reason: '禁止修改系统安全配置' },
-  { re: /\b(visudo|useradd|usermod|userdel|passwd|chpasswd|adduser|deluser|groupadd|groupdel)\b/i, reason: '禁止修改系统账户或安全配置' },
-  { re: /\bnet\s+(user|localgroup)\b/i, reason: '禁止修改系统账户或安全配置' },
+  { re: /(^|[;&|]\s*)(?:sudo\s+)?(visudo|useradd|usermod|userdel|passwd|chpasswd|adduser|deluser|groupadd|groupdel)\b/i, reason: '禁止修改系统账户或安全配置' },
+  { re: /(^|[;&|]\s*)net\s+(user|localgroup)\b/i, reason: '禁止修改系统账户或安全配置' },
   { re: /\b(iptables\s+(-f|-p|--flush|--policy)|ufw\s+(disable|reset)|setenforce\s+0|aa-disable|auditctl\s+-e\s+0)\b/i, reason: '禁止修改系统安全配置' },
   { re: /\b(netsh\s+advfirewall|set-mppreference|add-mppreference|set-executionpolicy)\b/i, reason: '禁止修改系统安全配置' },
   { re: /\b(bcdedit|bootrec|vssadmin\s+delete|wbadmin\s+delete|cipher\s+\/w)\b/i, reason: '禁止修改启动或恢复配置' },
@@ -62,6 +62,7 @@ const SAFE_AUTO_TOOLS = new Set([
   'ssh_system_status',
   'ssh_list_processes',
   'sftp_list',
+  'open_remote_directory',
 ]);
 
 const TOOL_RISK = {
@@ -70,6 +71,7 @@ const TOOL_RISK = {
   ssh_list_processes: 'read',
   observe_terminal: 'read',
   sftp_list: 'read',
+  open_remote_directory: 'low',
   sftp_read: 'read',
   sftp_write: 'medium',
   sftp_upload: 'medium',
@@ -280,6 +282,8 @@ function summarizeAction(name, args) {
       return '读取 SSH 终端最近输出';
     case 'sftp_list':
       return `列出远程目录：${a.path || '~'}`;
+    case 'open_remote_directory':
+      return `在远程桌面打开目录：${a.path || ''}`;
     case 'sftp_read':
       return `读取远程文件：${a.path || ''}`;
     case 'sftp_write':

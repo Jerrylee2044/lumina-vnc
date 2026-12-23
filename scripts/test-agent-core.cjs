@@ -681,6 +681,88 @@ async function main() {
       );
     }
 
+    /* ---------------- open_remote_directory: remote desktop folder opening ---------------- */
+    {
+      const { buildOpenDirectoryCommand, parseOpenResult } = require('../electron/agent/desktop-open.cjs');
+      const cmd = buildOpenDirectoryCommand("/tmp/a'b");
+      check(
+        'open directory command safely quotes paths and embeds the desktop discovery script',
+        cmd.includes("python3 - '/tmp/a'\\''b'") && cmd.includes("<<'LUMINA_OPEN_PY'") && cmd.includes('OPEN_RESULT=') && cmd.includes('/proc'),
+        cmd.slice(0, 120)
+      );
+      const parsed = parseOpenResult('OPEN_DIR=/home/demo/Downloads\nOPEN_RESULT={"success":true,"dir":"/home/demo/Downloads","command":"nemo /home/demo/Downloads","display":":3","source":"nemo-desktop:123","attempts":1}\n');
+      check(
+        'open directory result parser extracts dir and structured JSON',
+        parsed.dir === '/home/demo/Downloads' && parsed.result && parsed.result.success === true && parsed.result.display === ':3' && parsed.result.attempts === 1,
+        JSON.stringify(parsed.result)
+      );
+      const failedParse = parseOpenResult('OPEN_DIR=/tmp\nOPEN_RESULT={"success":false,"error":"未能打开远程桌面目录","tried":["fallback :0 nemo rc=1"]}\n');
+      check(
+        'open directory result parser handles failure payloads',
+        failedParse.result && failedParse.result.success === false && failedParse.result.error === '未能打开远程桌面目录',
+        JSON.stringify(failedParse.result)
+      );
+
+      const { ToolRouter } = require('../electron/agent/tools.cjs');
+      let capturedCommand = '';
+      const router = new ToolRouter({
+        sshProvider: async () => ({
+          exec: async (command) => {
+            capturedCommand = command;
+            return {
+              success: true,
+              exitCode: 0,
+              stdout: 'OPEN_DIR=/home/demo/Downloads\nOPEN_RESULT={"success":true,"dir":"/home/demo/Downloads","target":"/home/demo/Downloads/ubuntu.iso","source":"nemo-desktop:321","display":":3","command":"nemo /home/demo/Downloads","attempts":1}\n',
+              stderr: '',
+              durationMs: 30,
+            };
+          },
+        }),
+        localRoots: [tmpDir],
+      });
+      const opened = await router.execute('open_remote_directory', { path: '~/Downloads/ubuntu.iso' });
+      check(
+        'open_remote_directory runs discovery over the hidden SSH exec channel and reports the opened directory',
+        opened.success && opened.opened === true && opened.path === '/home/demo/Downloads' && opened.display === ':3' && opened.command === 'nemo /home/demo/Downloads' && capturedCommand.includes('python3 -') && capturedCommand.includes('~/Downloads/ubuntu.iso'),
+        JSON.stringify({ success: opened.success, path: opened.path, display: opened.display, command: opened.command })
+      );
+
+      const failingRouter = new ToolRouter({
+        sshProvider: async () => ({
+          exec: async () => ({
+            success: true,
+            exitCode: 1,
+            stdout: 'OPEN_DIR=/tmp\nOPEN_RESULT={"success":false,"error":"未能打开远程桌面目录","tried":["fallback :0 xdg-open rc=3"]}\n',
+            stderr: '',
+          }),
+        }),
+      });
+      const failedOpen = await failingRouter.execute('open_remote_directory', { path: '/tmp' });
+      check(
+        'open_remote_directory surfaces failure reason and attempted candidates',
+        failedOpen.success === false && failedOpen.opened === false && failedOpen.error === '未能打开远程桌面目录' && Array.isArray(failedOpen.tried) && failedOpen.tried.length === 1,
+        JSON.stringify({ error: failedOpen.error, tried: failedOpen.tried })
+      );
+
+      const necessaryOpen = evaluatePolicy('open_remote_directory', { path: '/home/demo/Downloads' }, { safetyMode: 'necessary' });
+      const fullOpen = evaluatePolicy('open_remote_directory', { path: '/home/demo/Downloads' }, { safetyMode: 'full' });
+      const alwaysOpen = evaluatePolicy('open_remote_directory', { path: '/home/demo/Downloads' }, { safetyMode: 'always' });
+      check(
+        'open_remote_directory is low risk: auto-runs in necessary/full and asks in always mode',
+        necessaryOpen.allowed && !necessaryOpen.requiresConfirm && fullOpen.allowed && !fullOpen.requiresConfirm && alwaysOpen.allowed && alwaysOpen.requiresConfirm && necessaryOpen.summary.includes('/home/demo/Downloads'),
+        JSON.stringify({ necessary: necessaryOpen.requiresConfirm, full: fullOpen.requiresConfirm, always: alwaysOpen.requiresConfirm })
+      );
+
+      const passwdRead = evaluatePolicy('ssh_exec', { command: "ls /home; getent passwd | awk -F: '$3>=1000{print $1,$3,$6,$7}'" }, { safetyMode: 'full' });
+      const passwdChange = evaluatePolicy('ssh_exec', { command: 'passwd demo' }, { safetyMode: 'full' });
+      const passwdSudo = evaluatePolicy('ssh_exec', { command: 'echo x; sudo passwd demo' }, { safetyMode: 'full' });
+      check(
+        'account-change guard only matches passwd as a command, not read-only getent passwd queries',
+        passwdRead.allowed && !passwdRead.blocked && passwdChange.blocked && passwdSudo.blocked,
+        JSON.stringify({ read: passwdRead.blocked, change: passwdChange.blocked, sudo: passwdSudo.blocked })
+      );
+    }
+
     /* ---------------- Session Harness: refs, annotated screenshots, OCR, waits ---------------- */
     {
       const snapshotData = {
@@ -870,6 +952,27 @@ async function main() {
         'consecutive GUI actions without visual change trigger no-progress stop',
         resStagnant.status === 'error' && resStagnant.error.includes('未检测到变化') && stagnant.calls.filter((c) => c.name === 'gui_click').length === 4,
         JSON.stringify({ status: resStagnant.status, error: resStagnant.error, clicks: stagnant.calls.filter((c) => c.name === 'gui_click').length })
+      );
+    }
+
+    /* ---------------- periodic progress reminder ---------------- */
+    {
+      const script = [];
+      for (let i = 0; i < 12; i += 1) script.push({ toolCalls: [{ name: 'ssh_exec', args: { command: `echo step-${i}` } }] });
+      script.push({ content: '完成', toolCalls: [] });
+      const run = makeRuntime({
+        script,
+        handlers: { ssh_exec: () => ({ success: true, exitCode: 0, stdout: 'ok', stderr: '' }) },
+        settings: { safetyMode: 'full', maxSteps: 20 },
+      });
+      const res = await run.runtime.run('逐步执行');
+      const thirteenth = run.modelCalls[12];
+      const hasReminder = !!(thirteenth && Array.isArray(thirteenth.messages) && thirteenth.messages.some((m) => m.role === 'user' && typeof m.content === 'string' && m.content.includes('进度检查')));
+      const noEarlyReminder = !run.modelCalls[11].messages.some((m) => m.role === 'user' && typeof m.content === 'string' && m.content.includes('进度检查'));
+      check(
+        'runtime injects a periodic progress check reminder at step 13 without disturbing earlier steps',
+        res.status === 'done' && hasReminder && noEarlyReminder,
+        JSON.stringify({ status: res.status, hasReminder, noEarlyReminder })
       );
     }
 

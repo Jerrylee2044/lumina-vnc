@@ -7,7 +7,7 @@
 ![Electron](https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white)
 ![noVNC](https://img.shields.io/badge/noVNC-1.7-6c63ff.svg)
-![Version](https://img.shields.io/badge/version-1.4.2-8b7bff.svg)
+![Version](https://img.shields.io/badge/version-1.4.3-8b7bff.svg)
 
 Lumina VNC 是一款基于 **Electron + React + noVNC + Guacamole/FreeRDP + IronRDP + xterm.js** 的现代远程连接客户端，支持 VNC、RDP（Windows 远程桌面）、SSH（交互式终端）与 SFTP，并内置 **远程会话 Agent** 自动化能力。它把命令行工具的强大能力装进一个精致、顺手的桌面应用：多标签会话、X509Plain/TLS、SSH 终端、跳板机、主机指纹校验、一键初始化远程桌面、远程资源监控、SFTP、灵活缩放与画质控制、剪贴板同步、全分辨率截图、WebM / asciicast 会话录制、命令面板、主题系统，以及可观察、可计划、可确认、可审计的远程任务自动化。
 
@@ -217,8 +217,8 @@ npm run dist:dir          # 生成 release/linux-unpacked
 ### 构建 Debian 安装包
 
 ```bash
-npm run dist:deb          # 生成 release/Lumina-VNC-1.4.2-amd64.deb
-sudo dpkg -i release/Lumina-VNC-1.4.2-amd64.deb
+npm run dist:deb          # 生成 release/Lumina-VNC-1.4.3-amd64.deb
+sudo dpkg -i release/Lumina-VNC-1.4.3-amd64.deb
 ```
 
 Debian/Ubuntu 系也可直接从 GitHub Releases 下载 `.deb` 安装包。
@@ -235,14 +235,14 @@ Debian/Ubuntu 系也可直接从 GitHub Releases 下载 `.deb` 安装包。
 ./scripts/uninstall-local.sh
 ```
 
-> 打包便携版 AppImage：`npm run dist`，产物位于 `release/Lumina-VNC-1.4.2-x86_64.AppImage`；Debian 安装包使用 `npm run dist:deb`（需要网络下载 electron-builder 的打包工具）。
+> 打包便携版 AppImage：`npm run dist`，产物位于 `release/Lumina-VNC-1.4.3-x86_64.AppImage`；Debian 安装包使用 `npm run dist:deb`（需要网络下载 electron-builder 的打包工具）。
 
 ### 构建 Windows 安装包
 
 在 Linux 上可直接交叉构建 Windows x64 NSIS 安装器：
 
 ```bash
-npm run dist:win          # 生成 release/Lumina-VNC-Setup-1.4.2-x64.exe
+npm run dist:win          # 生成 release/Lumina-VNC-Setup-1.4.3-x64.exe
 ```
 
 安装器支持自选安装目录、桌面快捷方式与开始菜单快捷方式，未配置代码签名证书时 Windows 可能显示 SmartScreen 提示。
@@ -427,9 +427,10 @@ Lumina 在会话工作区中内置了 **会话 Agent**，通过顶部工具栏�
   - 等待与细节：`ui_wait` 支持等待 OCR 文本出现（`text`）、画面稳定（`stable`）、画面变化（`change`）、UIA 元素状态（`element`）与短暂等待（`time`）；`gui_inspect` 可按引用或区域裁剪放大查看细节，不改变整体截图坐标映射。
   - 仍保留 `gui_screenshot / gui_click / gui_move / gui_scroll / gui_type / gui_key / gui_chord / gui_clipboard_get / gui_clipboard_set` 作为通用视觉与键鼠通道；脚本化引导仅在连接时临时注入，不在远程留下常驻代理。
 - **VNC**：复用 noVNC 帧缓冲与输入通道，提供截图、鼠标/键盘/滚轮、剪贴板与快捷键；配置了 SSH 隧道/监控时，文件与命令操作走 SFTP/SSH。
+- **打开远程桌面目录**：`open_remote_directory` 针对 VNC/RDP/SSH 会话（需配置 SSH 通道）的“打开目录/打开所在位置”需求，自动读取远程桌面会话进程的 `DISPLAY / WAYLAND_DISPLAY / DBUS_SESSION_BUS_ADDRESS / XAUTHORITY / XDG_RUNTIME_DIR`，校验 X11 socket 后调用文件管理器（nemo / nautilus / thunar / pcmanfm / dolphin 等）或 `xdg-open` 打开目标目录（传入文件时打开其所在目录）；无需模型手工探测 X11、窗口管理器或逐个尝试 display，低风险动作在「必要时询问 / 完全自动」下自动执行，在「始终询问」下需确认。
 - **坐标与验证**：模型使用最近一次截图的图像像素坐标，运行时按 `imageWidth/imageHeight → remoteWidth/remoteHeight` 换算为远程分辨率，渲染层再按当前缩放与画布矩形映射；执行坐标动作前必须先截图。所有 GUI 动作后自动重新截图验证，并对前后截图做哈希比对输出 `changed=true/false`；连续 4 次敏感操作画面未变化会触发无进展保护并停止任务，避免无效循环。
 - **可见的控制台操作**：SSH 会话中 Agent 直接在终端控制台输入命令并显示输出，步骤面板标注“控制台”；GUI 会话直接向远程桌面发送键鼠并通过截图验证。
-- **效率与准确率**：只读观察支持短期缓存与节流、重复动作自动跳过；**同一步的多个独立只读 SSH 工具调用会并行执行**（系统状态、进程列表、只读命令、终端观察、SFTP 读取）；上下文自动裁剪（最多保留最近 2 张截图、单条工具输出截断、总上下文压缩到约 4.8 万字符），截图默认压缩为 1024 宽 JPEG；系统状态不再返回重复原始输出；普通命令非零退出码（如 grep 无匹配）作为有效观察返回，不计入连续失败阈值；后台命令误把 `nohup` 放在 `cd && nohup ... &` 链尾导致的超时会返回明确修正提示（改用分号分隔并后台重定向）。提示模型信息足够时直接收尾、可选附加动作限次、VNC 不盲猜点击；最大步数可自定义 1–2000 步。仅受最大步数与超时约束，**不设 Token 预算上限**。
+- **效率与准确率**：只读观察支持短期缓存与节流、重复动作自动跳过；**同一步的多个独立只读 SSH 工具调用会并行执行**（系统状态、进程列表、只读命令、终端观察、SFTP 读取）；上下文自动裁剪（最多保留最近 2 张截图、单条工具输出截断、总上下文压缩到约 4.8 万字符），截图默认压缩为 1024 宽 JPEG；系统状态不再返回重复原始输出；普通命令非零退出码（如 grep 无匹配）作为有效观察返回，不计入连续失败阈值；后台命令误把 `nohup` 放在 `cd && nohup ... &` 链尾导致的超时会返回明确修正提示（改用分号分隔并后台重定向）。提示模型信息足够时直接收尾、可选附加动作限次、VNC 不盲猜点击；最大步数可自定义 1–2000 步；长任务每 12 步自动插入一次进度检查提醒，引导模型在已获得答案时立即收尾或聚焦最短路径；Agent 面板默认保留最近 300 个步骤与 500 条日志，避免导出的日志缺失前段步骤。仅受最大步数与超时约束，**不设 Token 预算上限**。风险分类器按命令位置匹配账户修改类命令，`getent passwd` 等只读查询不会被误拦截。
 - **日志导出**：Agent 面板提供「导出日志」按钮，将任务、步骤计划、执行日志、耗时/Token、权限模式与最终结果导出为 `.log` 文件（导出前同样脱敏）；**设置 → 会话 Agent** 还提供「导出审计日志」，可导出完整 JSONL 审计记录。
 - **大文件与长任务**：默认预算为 30 步 / 15 分钟（不限制 Token 预算，实际用量仅展示），单步工具超时默认 180 秒，单次模型输出上限 4096；系统提示引导大文本优先使用 `sftp_write` 分块写入并用 `sftp_list` / `sftp_read` 验证；后台下载/长任务使用 `nohup ... </dev/null >log 2>&1 &` 重定向三个标准流并短轮询，避免长时间 sleep；单次工具超时只作为本步失败返回给模型重新规划，不会终止整个任务；`ssh_exec` 会按 `timeout_ms`（最大 120 秒）自动放宽外层超时；超过终端行长度限制的超长命令自动回退到独立 exec 通道。
 - **Agent 面板布局**：对话式时间线 + 底部输入区的 XYCode 风格布局——顶部会话标题、权限模式与导出/设置/新任务；中间滚动展示任务气泡、状态、步骤计划、执行日志与结果卡片；底部圆角输入框支持 Enter 发送、Shift+Enter 换行。
@@ -543,13 +544,13 @@ npm run test:monitor       # 模拟 SSH 服务器：远程资源监控采集、�
 npm run test:rdp           # RDP 连接表单、凭据保存、错误提示与连接流程（6 项）
 npm run test:rdp-agent     # Windows 版 agent-rdp RDP 引擎：画面、输入、剪贴板、特殊按键与错误提示（8 项）
 npm run test:ssh           # SSH 终端：指纹确认、xterm 交互、重连、SFTP、广播输入、跳板机（14 项）
-npm run test:agent-core    # Agent 运行时/Harness/权限模式：循环/取消/超时恢复/坐标换算/风险拦截/确认绑定/脱敏/大文件写入/无 Token 预算上限/多工具顺序/元素快照引用/OCR/等待/画面变化检测/上下文图片裁剪/最大步数 2000/并行只读/软失败/超时提示（67 项）
+npm run test:agent-core    # Agent 运行时/Harness/权限模式：循环/取消/超时恢复/坐标换算/风险拦截/确认绑定/脱敏/大文件写入/无 Token 预算上限/多工具顺序/元素快照引用/OCR/等待/画面变化检测/上下文图片裁剪/最大步数 2000/并行只读/软失败/超时提示/打开远程目录/账户命令误拦截回归/进度提醒（75 项）
 npm run test:agent-ssh     # Agent SSH 适配器与可见控制台执行：命令/诊断/超时/取消/路由（14 项）
 npm run test:agent         # 会话 Agent 端到端：设置、面板、确认弹窗、GUI 观察→点击→验证、Harness 网格快照与局部放大、日志导出、取消与审计（16 项）
 npm run test:agent-console # 会话 Agent SSH 控制台端到端：命令在终端中可见执行、输出实时渲染与面板标记（4 项）
 npm run test:provision     # 一键初始化远程桌面端到端测试（需要可 SSH 登录的测试目标）
 npm run test:packaged      # 已安装的打包版本冒烟测试（3 项，需先 install-local.sh）
-npm test                   # 十二项串行执行（共 218 项）
+npm test                   # 十二项串行执行（共 226 项）
 npm run mock-vnc -- --port 5901 --auth vnc --fail-first
 ```
 
