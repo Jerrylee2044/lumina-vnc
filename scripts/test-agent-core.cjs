@@ -343,11 +343,14 @@ async function main() {
 
       let toolAborted = false;
       const slowTool = makeRuntime({
-        script: [{ toolCalls: [{ name: 'ssh_exec', args: { command: 'df -h' } }] }],
+        script: [
+          { toolCalls: [{ name: 'ssh_list_processes', args: {} }] },
+          { content: '超时后重新规划并完成。', toolCalls: [] },
+        ],
         handlers: {
-          ssh_exec: (_args, ctx) =>
+          ssh_list_processes: (_args, ctx) =>
             new Promise((resolve) => {
-              const timer = setTimeout(() => resolve({ success: true }), 5000);
+              const timer = setTimeout(() => resolve({ success: true, processes: [] }), 5000);
               ctx.signal.addEventListener('abort', () => {
                 toolAborted = true;
                 clearTimeout(timer);
@@ -359,7 +362,53 @@ async function main() {
         timeoutOverrides: { stepTimeoutMs: 120 },
       });
       const resTimeout = await slowTool.runtime.run('执行慢命令');
-      check('tool execution times out and stops with clear reason', resTimeout.status === 'error' && resTimeout.error.includes('超时') && toolAborted, JSON.stringify({ status: resTimeout.status, error: resTimeout.error, toolAborted }));
+      check(
+        'tool timeout becomes a failed step result instead of terminating the whole task',
+        resTimeout.status === 'done' && toolAborted && slowTool.events.some((e) => e.type === 'step' && e.tool === 'ssh_list_processes' && String(e.error || '').includes('超时')) && slowTool.modelCalls.length === 2,
+        JSON.stringify({ status: resTimeout.status, error: resTimeout.error, toolAborted })
+      );
+      const recover = makeRuntime({
+        script: [
+          { toolCalls: [{ name: 'ssh_list_processes', args: {} }] },
+          { content: '超时后改为查看日志并完成。', toolCalls: [] },
+        ],
+        handlers: {
+          ssh_list_processes: (_args, ctx) =>
+            new Promise((resolve) => {
+              const timer = setTimeout(() => resolve({ success: true, processes: [] }), 4000);
+              ctx.signal.addEventListener('abort', () => {
+                clearTimeout(timer);
+                resolve({ success: false, error: 'aborted' });
+              });
+            }),
+        },
+        settings: { safetyMode: 'always' },
+        timeoutOverrides: { stepTimeoutMs: 100 },
+      });
+      const resRecover = await recover.runtime.run('超时后恢复');
+      check(
+        'agent continues and finishes after a tool timeout by replanning',
+        resRecover.status === 'done' && resRecover.result.includes('超时后改为查看日志') && recover.modelCalls.length === 2,
+        JSON.stringify({ status: resRecover.status, modelCalls: recover.modelCalls.length })
+      );
+      const longTimeout = makeRuntime({
+        script: [
+          { toolCalls: [{ name: 'ssh_exec', args: { command: 'sleep 1', timeout_ms: 1000 } }] },
+          { content: '较长超时的命令成功完成。', toolCalls: [] },
+        ],
+        handlers: {
+          ssh_exec: () =>
+            new Promise((resolve) => setTimeout(() => resolve({ success: true, exitCode: 0, stdout: 'done', stderr: '' }), 220)),
+        },
+        settings: { safetyMode: 'always' },
+        timeoutOverrides: { stepTimeoutMs: 80 },
+      });
+      const resLong = await longTimeout.runtime.run('较长超时命令');
+      check(
+        'ssh_exec outer timeout honors requested timeout_ms beyond the default step timeout',
+        resLong.status === 'done' && longTimeout.calls.length === 1 && resLong.result.includes('较长超时的命令成功完成'),
+        JSON.stringify({ status: resLong.status, calls: longTimeout.calls.length })
+      );
 
       let timeoutCode = '';
       try {

@@ -72,6 +72,7 @@ function buildSystemPrompt(session, settings = {}) {
     'GUI 坐标规则：调用 gui_screenshot 获取画面后，gui_click / gui_move / gui_scroll 的 x、y 使用最近一张截图的图像像素坐标（0..imageWidth, 0..imageHeight），系统会自动换算为远程分辨率。执行坐标动作前必须先截图。',
     '安全原则：不尝试提权，不修改系统安全配置，不读取或泄露凭据、私钥、令牌；删除、格式化、关机等高风险动作会被拦截。需要确认时等待用户决定，被拒绝后应重新规划或结束。',
     '处理大段文本或大文件写入（例如数百首诗、长脚本、长配置）：优先使用 sftp_write 分块写入并用 append=true 逐段追加，每次控制在一两千字左右；避免用超长 ssh_exec heredoc 写文件。每写完一块检查成功状态，全部完成后用 sftp_list 检查目标目录中的文件与大小作为验证证据，不要反复提交相同内容。',
+    '长耗时任务（下载大文件、安装、构建等）：不要把耗时命令放在前台等待。后台启动时务必重定向三个标准流并输出进程号，例如 `nohup <命令> </dev/null >/路径/task.log 2>&1 & echo $!`，然后使用短命令（`ps -p <PID>`、`tail -n 20 日志`、`ls -l`）配合不超过 10 秒的短 sleep 轮询进度；不要执行超过 30 秒的 sleep 或超长前台命令。若某条命令确实需要更长时间，可设置 timeout_ms（最大 120000）；单次工具超时会返回失败结果，你可以继续观察后重新规划，不需要放弃任务。',
     '若证据不足或工具失败，说明原因并重新观察后再尝试；连续失败或任务无法完成时如实汇报。',
     '最终回答使用简洁的中文，说明已完成什么、验证证据与任何未完成的部分。',
     settings.agentVision === false ? '当前未启用视觉截图输入，请依赖结构化工具。' : '',
@@ -630,21 +631,35 @@ class AgentRuntime {
                 const onTaskAbort = () => toolAbort.abort();
                 if (signal.aborted) toolAbort.abort();
                 else signal.addEventListener('abort', onTaskAbort, { once: true });
+                let toolTimeoutMs = this.stepTimeoutMs;
+                if (call.name === 'ssh_exec') {
+                  const requested = Math.min(120000, Math.max(1000, Number.parseInt(execArgs.timeout_ms, 10) || 20000));
+                  toolTimeoutMs = Math.min(135000, Math.max(toolTimeoutMs, requested + 5000));
+                }
                 const toolPromise = Promise.resolve().then(() =>
                   this.tools.execute(call.name, execArgs, { signal: toolAbort.signal, step: stepCount })
                 );
                 try {
                   result = await withTimeout(
                     toolPromise,
-                    this.stepTimeoutMs,
+                    toolTimeoutMs,
                     signal,
-                    `工具 ${call.name} 执行超时（${Math.max(1, Math.round(this.stepTimeoutMs / 1000))} 秒）`,
+                    `工具 ${call.name} 执行超时（${Math.max(1, Math.round(toolTimeoutMs / 1000))} 秒）`,
                     () => toolAbort.abort()
                   );
                 } catch (err) {
                   if (err instanceof AgentCancelledError || this._cancelled || signal.aborted) throw new AgentCancelledError();
-                  if (err instanceof AgentStopError) throw err;
-                  result = { success: false, error: redactString(err && err.message ? err.message : String(err)) };
+                  if (err instanceof AgentStopError && err.code === 'timeout') {
+                    result = {
+                      success: false,
+                      timedOut: true,
+                      error: err.message,
+                    };
+                  } else if (err instanceof AgentStopError) {
+                    throw err;
+                  } else {
+                    result = { success: false, error: redactString(err && err.message ? err.message : String(err)) };
+                  }
                 } finally {
                   signal.removeEventListener('abort', onTaskAbort);
                 }
