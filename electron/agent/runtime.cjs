@@ -87,7 +87,7 @@ function buildSystemPrompt(session, settings = {}) {
       ? '计划模式已开启（Plan Mode）：当前只允许只读观察（截图、系统/进程状态、只读命令、列目录/读取文件、读取剪贴板等），禁止任何会改变远程状态的操作。请先完成必要观察，然后调用 exit_plan_mode 提交清晰可执行的计划（目标、步骤、涉及路径或命令、风险与验证方式）。在用户批准前不得执行修改；若用户拒绝或提出反馈，请根据反馈调整后重新调用 exit_plan_mode 提交。可使用 todo_write 维护步骤清单。'
       : '',
     '处理大段文本或大文件写入（例如数百首诗、长脚本、长配置）：优先使用 sftp_write 分块写入并用 append=true 逐段追加，每次控制在一两千字左右；避免用超长 ssh_exec heredoc 写文件。每写完一块检查成功状态，全部完成后用 sftp_list 检查目标目录中的文件与大小作为验证证据，不要反复提交相同内容。',
-    '长耗时任务（下载大文件、sha256sum/md5sum 校验、安装、构建、压缩解压等）：不要把耗时命令放在前台等待。后台启动时务必重定向三个标准流并输出进程号，例如 `cd /路径; nohup <命令> </dev/null >/路径/task.log 2>&1 & echo $!`（用分号分隔 cd 与 nohup，不要用 `cd ... && nohup ... &`，否则后台子 shell 会持有 SSH 通道导致误超时），然后使用短命令（`ps -p <PID>`、`tail -n 20 日志`、`ls -l`）配合不超过 10 秒的短 sleep 轮询进度；不要执行超过 30 秒的 sleep 或超长前台命令。若某条命令确实需要更长时间，可设置 timeout_ms（最大 120000）；单次工具超时会返回失败结果，你可以继续观察后重新规划，不需要放弃任务。',
+    '长耗时任务（下载大文件、sha256sum/md5sum 校验、安装、构建、压缩解压等）：不要把耗时命令放在前台等待。后台启动时务必重定向三个标准流并输出进程号，例如 `cd /路径; nohup <命令> </dev/null >/路径/task.log 2>&1 & echo PID=$!`（带 `PID=` 标签便于任务回退时识别并清理后台进程）（用分号分隔 cd 与 nohup，不要用 `cd ... && nohup ... &`，否则后台子 shell 会持有 SSH 通道导致误超时），然后使用短命令（`ps -p <PID>`、`tail -n 20 日志`、`ls -l`）配合不超过 10 秒的短 sleep 轮询进度；不要执行超过 30 秒的 sleep 或超长前台命令。若某条命令确实需要更长时间，可设置 timeout_ms（最大 120000）；单次工具超时会返回失败结果，你可以继续观察后重新规划，不需要放弃任务。',
     '任务收尾原则：如果用户的问题只需要信息（例如“下载到哪个路径”），一旦从已观察结果中获得确切答案就立即给出最终回答并结束，不要把“顺便打开目录”等可选的附加动作做成无限尝试；附加动作最多尝试 2–3 次，失败后明确告知用户已获得的答案与未完成的可选动作。',
     '打开远程目录：当用户要求“打开目录/打开文件夹/打开所在位置”且本会话配置了 SSH 通道时，直接调用 open_remote_directory(path) 一次完成（自动探测桌面会话的 DISPLAY/DBUS/XAUTHORITY 并调用文件管理器或 xdg-open）；不要用 ssh_exec 反复手工探测 X11、窗口管理器、nemo/nautilus 或 display。若返回失败，最多更换目标路径重试 1 次，然后把目录路径与失败原因告知用户，不要陷入多轮探测循环。',
     `主机一致性：首次通过 SSH 操作桌面/GUI（例如打开目录、启动图形程序）前，先用一步 ssh_exec 执行 hostname; hostname -I; whoami，并与画面中可见的登录用户/主机名对照；若 SSH 主机、用户或 DISPLAY 与画面不一致，直接告诉用户“SSH 通道落在哪里、画面来自哪里、在 SSH 主机上开的窗口用户看不到”，给出修改 SSH 通道配置或改用 GUI 通道操作的建议，不要继续扫 :0..:10 DISPLAY、反复列进程或尝试 xdg-open/xmessage 探针。${sshLabel ? `当前 SSH 通道：${sshLabel}；画面目标：${session.host || '?'}${session.port ? `:${session.port}` : ''}。` : ''}`,
@@ -552,6 +552,7 @@ class AgentRuntime {
     this.confirm = typeof deps.confirm === 'function' ? deps.confirm : async () => ({ approved: false });
     this.decider = deps.decider && typeof deps.decider.decide === 'function' ? deps.decider : null;
     this.deciderThreshold = Number(deps.deciderThreshold) > 0 ? Number(deps.deciderThreshold) : 0.6;
+    this.tracker = deps.tracker || null;
     this.settings = deps.settings || {};
     this.session = deps.session || {};
     this.taskId = deps.taskId || crypto.randomUUID();
@@ -896,7 +897,14 @@ class AgentRuntime {
     return { decision, result };
   }
 
-  async _runTool(name, execArgs, { stepCount, signal }) {
+  async _runTool(name, execArgs, { stepCount, signal, decision } = {}) {
+    if (this.tracker && typeof this.tracker.beforeTool === 'function') {
+      try {
+        await this.tracker.beforeTool(name, execArgs, decision);
+      } catch (err) {
+        this._log('warn', `任务变更跟踪准备失败：${redactString(err && err.message ? err.message : String(err), this.secrets)}`);
+      }
+    }
     let result = null;
     const call = { name };
                 const toolAbort = new AbortController();
@@ -939,6 +947,11 @@ class AgentRuntime {
                 if (typeof result.success !== 'boolean') result.success = !result.error;
                 if (result.error == null) result.error = '';
 
+    if (this.tracker && typeof this.tracker.afterTool === 'function') {
+      try {
+        this.tracker.afterTool(name, execArgs, result);
+      } catch {}
+    }
     return result;
   }
 
@@ -1162,7 +1175,7 @@ class AgentRuntime {
             return { result: { success: false, error: redactString(err && err.message ? err.message : String(err)) }, decision };
           }
           if (!result) {
-            result = await this._runTool(toolName, execArgs, { stepCount, signal });
+            result = await this._runTool(toolName, execArgs, { stepCount, signal, decision });
             if (result && result.success && typeof result.image === 'string' && result.image.startsWith('data:')) {
               const rw = Number(result.remoteWidth) || Number(result.width) || 0;
               const rh = Number(result.remoteHeight) || Number(result.height) || 0;
@@ -1579,7 +1592,7 @@ class AgentRuntime {
                 }
               }
               if (!result) {
-                result = await this._runTool(call.name, execArgs, { stepCount, signal });
+                result = await this._runTool(call.name, execArgs, { stepCount, signal, decision });
                 if (decision && (decision.risk === 'low' || decision.risk === 'medium') && ACT_TOOL_RE.test(call.name)) {
                   recentActs.set(argsKey, this.now());
                   actionCounts.set(argsKey, (actionCounts.get(argsKey) || 0) + 1);
@@ -1862,6 +1875,27 @@ class AgentRuntime {
       }
     }
 
+    if (this.tracker && typeof this.tracker.finalize === 'function') {
+      try {
+        const record = await this.tracker.finalize();
+        if (record) {
+          this._audit({
+            type: 'task_changes',
+            taskId: this.taskId,
+            status: record.status,
+            deletions: Array.isArray(record.deletions) ? record.deletions.length : 0,
+            restores: Array.isArray(record.restores) ? record.restores.length : 0,
+            processes: Array.isArray(record.processes) ? record.processes.length : 0,
+            modified: Array.isArray(record.modified) ? record.modified.length : 0,
+            deleted: Array.isArray(record.deleted) ? record.deleted.length : 0,
+            hostname: record.hostname || '',
+          });
+          this._emit({ type: 'rollback', taskId: this.taskId, record });
+        }
+      } catch (err) {
+        this._log('warn', `任务变更记录生成失败：${redactString(err && err.message ? err.message : String(err), this.secrets)}`);
+      }
+    }
     return { status, taskId: this.taskId, result: finalResult, error: errorText, steps: stepCount, tokens: totalTokens };
   }
 }

@@ -19,7 +19,7 @@ import {
   Square,
   X,
 } from 'lucide-react';
-import type { AgentSafetyMode, Session, Settings } from '../types';
+import type { AgentRollbackRecord, AgentSafetyMode, Session, Settings } from '../types';
 import { errorMessage, formatClock } from '../lib/format';
 import { Modal } from './Modal';
 
@@ -131,6 +131,10 @@ export function AgentPanel({
   const [planUsed, setPlanUsed] = useState(false);
   const [todos, setTodos] = useState<{ content: string; status: string }[]>([]);
   const [busySubmit, setBusySubmit] = useState(false);
+  const [rollback, setRollback] = useState<AgentRollbackRecord | null>(null);
+  const [rollbackOpen, setRollbackOpen] = useState(false);
+  const [rollbackBusy, setRollbackBusy] = useState(false);
+  const [rollbackError, setRollbackError] = useState('');
   const logSeqRef = useRef(0);
   const logBoxRef = useRef<HTMLDivElement | null>(null);
   const transcriptRef = useRef<HTMLDivElement | null>(null);
@@ -189,6 +193,9 @@ export function AgentPanel({
             setConfirmReq(null);
             setConfirmFeedback('');
             setTodos([]);
+            setRollback(null);
+            setRollbackOpen(false);
+            setRollbackError('');
             if (typeof event.planMode === 'boolean') setPlanActive(event.planMode);
             logSeqRef.current = 0;
           } else if (event.status === 'done' || event.status === 'error' || event.status === 'cancelled') {
@@ -283,6 +290,10 @@ export function AgentPanel({
           setConfirmReq((cur) => (cur && cur.confirmId === event.confirmId ? null : cur));
           break;
         }
+        case 'rollback': {
+          if (event.record) setRollback(event.record as AgentRollbackRecord);
+          break;
+        }
         default:
           break;
       }
@@ -293,6 +304,20 @@ export function AgentPanel({
   useEffect(() => {
     setConfirmReq(null);
   }, [sessionId]);
+
+  useEffect(() => {
+    if (!taskId || running) return;
+    let cancelled = false;
+    window.lumina.agent
+      .rollbackInfo(taskId)
+      .then((rec) => {
+        if (!cancelled && rec && rec.taskId === taskId) setRollback(rec);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [taskId, running]);
 
   const startTask = useCallback(
     async (targetTask: string) => {
@@ -317,6 +342,9 @@ export function AgentPanel({
         setConfirmReq(null);
         setConfirmFeedback('');
         setTodos([]);
+        setRollback(null);
+        setRollbackOpen(false);
+        setRollbackError('');
         setPlanActive(planMode);
         setPlanUsed(planMode);
         setDurationMs(null);
@@ -351,6 +379,28 @@ export function AgentPanel({
     },
     [connected, onNotify, planMode, session, termId]
   );
+
+  const handleRollbackApply = async () => {
+    if (!rollback || rollbackBusy) return;
+    setRollbackBusy(true);
+    setRollbackError('');
+    try {
+      const res = await window.lumina.agent.rollbackApply(rollback.taskId);
+      if (!res || !res.ok) {
+        if (res && res.record) setRollback(res.record);
+        throw new Error((res && res.error) || '回退失败');
+      }
+      if (res.record) setRollback(res.record);
+      setRollbackOpen(false);
+      onNotify('已完成本任务回退：新增路径已删除，备份文件已恢复', 'success', 3200);
+    } catch (err) {
+      const message = errorMessage(err);
+      setRollbackError(message);
+      onNotify(`回退失败：${message}`, 'error', 4200);
+    } finally {
+      setRollbackBusy(false);
+    }
+  };
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -681,6 +731,41 @@ export function AgentPanel({
             </section>
           </div>
         )}
+
+        {rollback && rollback.status !== 'empty' && (
+          <section className="agent-section agent-timeline-card agent-rollback-card">
+            <div className="agent-section-title">任务回退</div>
+            {rollback.status === 'rolled_back' ? (
+              <div className="agent-rollback-done">
+                <Check size={13} /> 已回退本任务在远端 {rollback.hostname || '主机'} 上的改动
+              </div>
+            ) : (
+              <>
+                <div className="agent-rollback-summary">
+                  远端 <strong>{rollback.hostname || '主机'}</strong>：将删除 {rollback.deletions.length} 个新增路径
+                  {rollback.restores.length > 0 ? `，恢复 ${rollback.restores.length} 个备份文件` : ''}
+                  {rollback.processes.length > 0 ? `，停止 ${rollback.processes.length} 个后台进程` : ''}
+                  {rollback.modified.length + rollback.deleted.length > 0
+                    ? `，另有 ${rollback.modified.length + rollback.deleted.length} 个无备份改动需人工确认`
+                    : ''}
+                  。
+                </div>
+                <div className="agent-rollback-actions">
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => {
+                      setRollbackError('');
+                      setRollbackOpen(true);
+                    }}
+                  >
+                    <RotateCcw size={13} /> 查看并回退…
+                  </button>
+                </div>
+              </>
+            )}
+          </section>
+        )}
       </div>
 
       <form className="agent-task-form" onSubmit={handleSubmit}>
@@ -744,6 +829,99 @@ export function AgentPanel({
           </div>
         </div>
       </form>
+
+      {rollbackOpen && rollback && (
+        <Modal onClose={() => !rollbackBusy && setRollbackOpen(false)} width={560} className="agent-rollback-modal" dismissable={!rollbackBusy}>
+          <div className="modal-head">
+            <div className="modal-head-icon grad-aurora">
+              <RotateCcw size={20} />
+            </div>
+            <div className="modal-head-copy">
+              <h2>回退本次任务</h2>
+              <p>
+                目标主机 {rollback.hostname || '未知主机'}（{rollback.user || '未知用户'}）。将先停止记录到的后台进程，再恢复备份文件并删除本任务新增的路径。
+              </p>
+            </div>
+          </div>
+          <div className="modal-body agent-rollback-body">
+            {rollback.processes.length > 0 && (
+              <div className="agent-rollback-group">
+                <strong>将停止的后台进程（{rollback.processes.length}）</strong>
+                <ul>
+                  {rollback.processes.map((p) => (
+                    <li key={p.pid}>
+                      <code>PID {p.pid}</code> {p.command || ''}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {rollback.restores.length > 0 && (
+              <div className="agent-rollback-group">
+                <strong>将恢复的文件（{rollback.restores.length}）</strong>
+                <ul>
+                  {rollback.restores.slice(0, 60).map((r) => (
+                    <li key={`${r.path}-${r.backup}`}>
+                      <code>{r.path}</code>
+                    </li>
+                  ))}
+                </ul>
+                {rollback.restores.length > 60 && <span className="field-hint">其余 {rollback.restores.length - 60} 项已省略</span>}
+              </div>
+            )}
+            {rollback.deletions.length > 0 && (
+              <div className="agent-rollback-group">
+                <strong>将删除的新增路径（{rollback.deletions.length}）</strong>
+                <ul>
+                  {rollback.deletions.slice(0, 80).map((p) => (
+                    <li key={p}>
+                      <code>{p}</code>
+                    </li>
+                  ))}
+                </ul>
+                {rollback.deletions.length > 80 && <span className="field-hint">其余 {rollback.deletions.length - 80} 项已省略</span>}
+              </div>
+            )}
+            {(rollback.modified.length > 0 || rollback.deleted.length > 0) && (
+              <div className="agent-rollback-group agent-rollback-warn">
+                <strong>无法自动恢复的改动（需人工处理）</strong>
+                <ul>
+                  {rollback.modified.slice(0, 40).map((p) => (
+                    <li key={`m-${p}`}>已修改，无备份：<code>{p}</code></li>
+                  ))}
+                  {rollback.deleted.slice(0, 40).map((p) => (
+                    <li key={`d-${p}`}>已删除，无备份：<code>{p}</code></li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {(rollback.warnings || []).length > 0 && (
+              <div className="agent-rollback-group">
+                <strong>说明</strong>
+                <ul>
+                  {(rollback.warnings || []).map((w, idx) => (
+                    <li key={`w-${idx}`}>{w}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {rollbackError && <p className="agent-rollback-error">{rollbackError}</p>}
+            <p className="field-hint">
+              回退只覆盖本任务追踪到的文件与后台进程；通过任意 shell 命令产生的不可逆副作用（外部服务、数据库等）不会自动回退。
+            </p>
+          </div>
+          <div className="modal-foot">
+            <div className="modal-foot-spacer" />
+            <button type="button" className="btn btn-ghost" onClick={() => setRollbackOpen(false)} disabled={rollbackBusy}>
+              取消
+            </button>
+            <button type="button" className="btn btn-danger" onClick={handleRollbackApply} disabled={rollbackBusy}>
+              {rollbackBusy ? <Loader2 size={14} className="spin" /> : <RotateCcw size={14} />}
+              确认回退
+            </button>
+          </div>
+        </Modal>
+      )}
 
       {confirmReq && (
         <Modal onClose={() => handleConfirm(false)} width={540} className="agent-confirm-modal" dismissable={false}>

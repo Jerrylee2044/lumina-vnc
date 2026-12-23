@@ -2,6 +2,7 @@ const fs = require('fs');
 const http = require('http');
 const os = require('os');
 const path = require('path');
+const { execFile, spawn } = require('child_process');
 const { redactString, redactDeep, truncateText } = require('../electron/agent/redact.cjs');
 const { mapPoint, cssToRemote, remoteToCss, screenshotToRemote } = require('../electron/agent/coords.cjs');
 const { evaluatePolicy, createConfirmBinding, hashAction, isReadOnlyCommand } = require('../electron/agent/policy.cjs');
@@ -11,6 +12,7 @@ const { SessionHarness, parseSnapshotData } = require('../electron/agent/harness
 const { FrameRing } = require('../electron/agent/frame-ring.cjs');
 const { parseBatch, parseLine, extractJsonStringField } = require('../electron/agent/commands.cjs');
 const { LuminaMcpServer } = require('../electron/agent/mcp-server.cjs');
+const { TaskChangeTracker, applyRollback, collapsePaths, resolveSftpTarget } = require('../electron/agent/rollback.cjs');
 const {
   createLocalDecider,
   createModelDecider,
@@ -134,7 +136,7 @@ async function main() {
     }
 
     /* ---------------- runtime helpers ---------------- */
-    const makeRuntime = ({ script, handlers = {}, settings = {}, confirm, autoVerify = true, session = {}, timeoutOverrides = {}, decider = null, stream = false }) => {
+    const makeRuntime = ({ script, handlers = {}, settings = {}, confirm, autoVerify = true, session = {}, timeoutOverrides = {}, decider = null, stream = false, tracker = null }) => {
       const calls = [];
       const events = [];
       const audits = [];
@@ -213,6 +215,7 @@ async function main() {
         taskId: 'task-test',
         modelClient: model,
         decider,
+        tracker,
         tools,
         audit: { append: (entry) => audits.push(entry) },
         emit: (e) => events.push(e),
@@ -1687,6 +1690,167 @@ async function main() {
           !fs.existsSync(info.infoPath),
         JSON.stringify({ unauthorized: unauthorized.status, tools: toolNames, started: startedTask && startedTask.task, observe: observeContent.map((c) => c.type), infoWritten })
       );
+    }
+
+    /* ---------------- runtime rollback event integration ---------------- */
+    {
+      const calls = [];
+      const stubRecord = {
+        taskId: 'task-test',
+        sessionId: 'sess-test',
+        status: 'ready',
+        hostname: 'mock-host',
+        user: 'demo',
+        deletions: ['/home/demo/.local/opt/demo'],
+        restores: [{ path: '/home/demo/.bashrc', backup: '/home/demo/.lumina/backups/.bashrc', kind: 'config' }],
+        modified: [],
+        deleted: [],
+        processes: [{ pid: 1234, command: 'npm install' }],
+        ignoredPaths: [],
+        warnings: [],
+        errors: [],
+      };
+      const tracker = {
+        async beforeTool(name, args, decision) {
+          calls.push({ type: 'before', name, risk: decision && decision.risk, command: args && args.command });
+        },
+        afterTool(name, args, result) {
+          calls.push({ type: 'after', name, ok: Boolean(result && result.success) });
+        },
+        async finalize() {
+          calls.push({ type: 'finalize' });
+          return stubRecord;
+        },
+      };
+      const run = makeRuntime({
+        script: [
+          { toolCalls: [{ name: 'ssh_exec', args: { command: 'mkdir -p ~/.local/opt/demo' } }] },
+          { content: '完成。', toolCalls: [] },
+        ],
+        handlers: { ssh_exec: () => ({ success: true, exitCode: 0, stdout: 'ok', stderr: '' }) },
+        settings: { safetyMode: 'full' },
+        session: { protocol: 'ssh' },
+        tracker,
+      });
+      const res = await run.runtime.run('创建目录');
+      const rollbackEvent = run.events.find((e) => e.type === 'rollback');
+      check(
+        'runtime invokes tracker hooks around mutating tools and emits rollback record',
+        res.status === 'done' &&
+          calls.some((c) => c.type === 'before' && c.name === 'ssh_exec' && c.risk === 'medium') &&
+          calls.some((c) => c.type === 'after' && c.name === 'ssh_exec' && c.ok === true) &&
+          calls.some((c) => c.type === 'finalize') &&
+          rollbackEvent &&
+          rollbackEvent.record &&
+          rollbackEvent.record.deletions.length === 1 &&
+          run.audits.some((a) => a.type === 'task_changes' && a.status === 'ready'),
+        JSON.stringify({ status: res.status, calls, event: rollbackEvent && rollbackEvent.record && rollbackEvent.record.status })
+      );
+    }
+
+    /* ---------------- task rollback tracker (Linux shell integration) ---------------- */
+    if (process.platform !== 'win32') {
+      const runLocal = (command, timeout = 20000) =>
+        new Promise((resolve) => {
+          execFile(
+            'bash',
+            ['-c', command],
+            { env: { ...process.env, HOME: fakeHome }, timeout, maxBuffer: 16 * 1024 * 1024 },
+            (err, stdout, stderr) => {
+              const code = err && typeof err.code === 'number' ? err.code : err ? 1 : 0;
+              resolve({ success: code === 0, exitCode: code, stdout: String(stdout || ''), stderr: String(stderr || ''), error: code ? (err && err.message) || `exit ${code}` : '' });
+            }
+          );
+        });
+      const fakeHome = path.join(tmpDir, 'rollback-home');
+      fs.mkdirSync(path.join(fakeHome, '.local/bin'), { recursive: true });
+      fs.writeFileSync(path.join(fakeHome, '.bashrc'), 'export ORIGINAL=1\n');
+      fs.writeFileSync(path.join(fakeHome, '.npmrc'), 'registry=https://registry.npmjs.org\n');
+      fs.writeFileSync(path.join(fakeHome, '.customrc'), 'original custom\n');
+      fs.writeFileSync(path.join(fakeHome, 'overwrite.txt'), 'before sftp\n');
+      const adapter = { exec: (command, opts = {}) => runLocal(command, opts.timeoutMs || 20000) };
+      const persisted = [];
+      const tracker = new TaskChangeTracker({
+        taskId: 'task-rollback-test',
+        sessionId: 'sess-test',
+        connectionId: 'conn-test',
+        sshProvider: async () => adapter,
+        persist: (record) => persisted.push(record),
+      });
+      const sleeper = spawn('sleep', ['30']);
+      try {
+        await tracker.beforeTool('ssh_exec', { command: 'mkdir -p ~/.local/opt && echo x' }, { risk: 'medium' });
+        await runLocal("printf '\n# node (openclaw runtime)\nexport PATH=\"$HOME/.local/bin:$PATH\"\n' >> ~/.bashrc");
+        await runLocal('mkdir -p ~/.local/opt/node-demo/bin ~/.local/logs ~/.npm/_cacache && echo node > ~/.local/opt/node-demo/bin/node && ln -s ~/.local/opt/node-demo/bin/node ~/.local/bin/node && echo log > ~/.local/logs/install.log && echo cache > ~/.npm/_cacache/cache-entry && printf "changed custom\n" > ~/.customrc && printf "x=1\n" >> ~/.npmrc');
+        await tracker.beforeTool('sftp_write', { path: '~/overwrite.txt' }, { risk: 'medium' });
+        fs.writeFileSync(path.join(fakeHome, 'overwrite.txt'), 'after sftp\n');
+        await tracker.beforeTool('sftp_write', { path: '~/new-note.txt' }, { risk: 'medium' });
+        fs.writeFileSync(path.join(fakeHome, 'new-note.txt'), 'created by sftp\n');
+        tracker.afterTool('ssh_exec', { command: 'nohup sleep 30 </dev/null >/tmp/x 2>&1 & echo PID=$!' }, { success: true, stdout: `PID=${sleeper.pid}\n` });
+        const record = await tracker.finalize();
+        const restorePaths = record ? record.restores.map((r) => r.path) : [];
+        const deletedList = record ? record.deletions : [];
+        const hasNodeDir = deletedList.some((p) => p.endsWith('/.local/opt') || p.endsWith('/.local/opt/node-demo'));
+        const hasSymlink = deletedList.some((p) => p.endsWith('/.local/bin/node'));
+        const hasNewNote = deletedList.some((p) => p.endsWith('/new-note.txt'));
+        const ignoresNpmCache = !deletedList.some((p) => p.includes('/.npm'));
+        check(
+          'rollback tracker snapshots, classifies changes and records backups/processes',
+          record &&
+            record.status === 'ready' &&
+            persisted.length === 1 &&
+            restorePaths.some((p) => p.endsWith('/.bashrc')) &&
+            restorePaths.some((p) => p.endsWith('/.npmrc')) &&
+            restorePaths.some((p) => p.endsWith('/overwrite.txt')) &&
+            hasNodeDir &&
+            hasSymlink &&
+            hasNewNote &&
+            ignoresNpmCache &&
+            !deletedList.some((p) => p.endsWith('/.customrc')) &&
+            record.modified.some((p) => p.endsWith('/.customrc')) &&
+            record.processes.some((p) => p.pid === sleeper.pid),
+          JSON.stringify({ status: record && record.status, restores: restorePaths, deletions: deletedList, modified: record && record.modified, pids: record && record.processes.map((p) => p.pid) })
+        );
+        const apply = await applyRollback(record, adapter);
+        const sleeperAlive = () => {
+          try {
+            process.kill(sleeper.pid, 0);
+            return true;
+          } catch {
+            return false;
+          }
+        };
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        const bashrcNow = fs.readFileSync(path.join(fakeHome, '.bashrc'), 'utf8');
+        const overwriteNow = fs.readFileSync(path.join(fakeHome, 'overwrite.txt'), 'utf8');
+        const customNow = fs.readFileSync(path.join(fakeHome, '.customrc'), 'utf8');
+        check(
+          'rollback restores backups, removes new paths, stops tracked processes and keeps unbacked modified files',
+          apply.success &&
+            bashrcNow === 'export ORIGINAL=1\n' &&
+            overwriteNow === 'before sftp\n' &&
+            customNow === 'changed custom\n' &&
+            !fs.existsSync(path.join(fakeHome, '.local/opt')) &&
+            !fs.existsSync(path.join(fakeHome, '.local/bin/node')) &&
+            !fs.existsSync(path.join(fakeHome, '.local/logs')) &&
+            !fs.existsSync(path.join(fakeHome, 'new-note.txt')) &&
+            fs.existsSync(path.join(fakeHome, '.npm/_cacache/cache-entry')) &&
+            fs.readFileSync(path.join(fakeHome, '.npmrc'), 'utf8') === 'registry=https://registry.npmjs.org\n' &&
+            !fs.existsSync(path.join(fakeHome, '.lumina/agent-tasks/task-rollback-test')) &&
+            !sleeperAlive(),
+          JSON.stringify({ apply, bashrcNow, overwriteNow, customNow, alive: sleeperAlive() })
+        );
+        const collapsed = collapsePaths(['/h/a', '/h/a/b', '/h/c'], '/h', '/h/.lumina');
+        check(
+          'rollback path helpers collapse nested new paths and resolve sftp targets',
+          collapsed.length === 2 && collapsed.includes('/h/a') && collapsed.includes('/h/c') && resolveSftpTarget('/home/u', '~/x/y') === '/home/u/x/y' && resolveSftpTarget('/home/u', 'rel.txt') === '/home/u/rel.txt',
+          JSON.stringify({ collapsed })
+        );
+      } finally {
+        try {
+          sleeper.kill('SIGKILL');
+        } catch {}
+      }
     }
 
     /* ---------------- audit JSONL redaction ---------------- */

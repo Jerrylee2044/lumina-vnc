@@ -67,6 +67,9 @@ const api = {
     respondConfirm: (confirmId, approved, actionHash, feedback) =>
       ipcRenderer.invoke('agent:confirm-respond', confirmId, approved, actionHash, feedback),
     respondUi: (requestId, result) => ipcRenderer.invoke('agent:ui-respond', requestId, result),
+    rollbackInfo: (taskId) => ipcRenderer.invoke('agent:rollback-info', taskId),
+    rollbackLatest: (sessionId) => ipcRenderer.invoke('agent:rollback-latest', sessionId),
+    rollbackApply: (taskId) => ipcRenderer.invoke('agent:rollback-apply', taskId),
     registerSession: (info) => ipcRenderer.invoke('agent:register-session', info),
     unregisterSession: (sessionId) => ipcRenderer.invoke('agent:unregister-session', sessionId),
     mcpInfo: () => ipcRenderer.invoke('agent:mcp-info'),

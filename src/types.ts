@@ -410,6 +410,27 @@ export interface SshTermClosedEvent {
   exitCode?: number | null;
 }
 
+export interface AgentRollbackRecord {
+  taskId: string;
+  sessionId?: string | null;
+  connectionId?: string | null;
+  hostname?: string;
+  user?: string;
+  home?: string;
+  status: 'ready' | 'empty' | 'rolled_back' | 'rollback_partial' | string;
+  createdAt?: string;
+  updatedAt?: string;
+  deletions: string[];
+  restores: Array<{ path: string; backup: string; kind?: string }>;
+  modified: string[];
+  deleted: string[];
+  processes: Array<{ pid: number; command?: string; firstSeenAt?: string }>;
+  ignoredPaths?: string[];
+  warnings?: string[];
+  errors?: string[];
+  rolledBackAt?: string | null;
+}
+
 export interface LuminaApi {
   app: {
     info: () => Promise<AppInfo>;
@@ -501,6 +522,9 @@ export interface LuminaApi {
     status: (sessionId: string) => Promise<{ running: boolean; taskId: string | null }>;
     respondConfirm: (confirmId: string, approved: boolean, actionHash?: string, feedback?: string) => Promise<{ ok: boolean; error?: string }>;
     respondUi: (requestId: string, result: any) => Promise<{ ok: boolean; error?: string }>;
+    rollbackInfo: (taskId: string) => Promise<AgentRollbackRecord | null>;
+    rollbackLatest: (sessionId: string) => Promise<AgentRollbackRecord | null>;
+    rollbackApply: (taskId: string) => Promise<{ ok: boolean; taskId?: string; error?: string; record?: AgentRollbackRecord; result?: any }>;
     registerSession: (info: {
       id: string;
       connectionId?: string | null;

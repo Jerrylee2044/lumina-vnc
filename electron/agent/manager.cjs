@@ -11,6 +11,7 @@ const { SessionHarness } = require('./harness.cjs');
 const { RendererGuiBridge } = require('./gui-bridge.cjs');
 const { createAuditLogger } = require('./audit.cjs');
 const { defaultLocalRoots, normalizeSafetyMode } = require('./policy.cjs');
+const { TaskChangeTracker, applyRollback, summarizeRecord } = require('./rollback.cjs');
 
 class AgentManager {
   constructor({ store, send, userDataDir, sshTerminalManager, sftpManager, agentRdpManager, app }) {
@@ -25,8 +26,96 @@ class AgentManager {
     this.confirms = new Map();
     this.sessions = new Map();
     this.lastStates = new Map();
+    this.rollbacks = new Map();
+    this.rollbackPath = path.join(userDataDir || os.tmpdir(), 'agent-rollbacks.json');
     this.guiBridge = new RendererGuiBridge({ send: this.send });
     this.audit = createAuditLogger({ filePath: path.join(userDataDir || os.tmpdir(), 'agent-audit.jsonl') });
+    this._loadRollbacks();
+  }
+
+  _loadRollbacks() {
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.rollbackPath, 'utf8'));
+      if (Array.isArray(raw)) {
+        for (const record of raw) {
+          if (record && record.taskId) this.rollbacks.set(String(record.taskId), record);
+        }
+      }
+    } catch {}
+  }
+
+  _saveRollbacks() {
+    try {
+      const list = [...this.rollbacks.values()].sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || ''))).slice(0, 80);
+      const trimmed = new Map();
+      for (const rec of list) trimmed.set(String(rec.taskId), rec);
+      this.rollbacks = trimmed;
+      fs.writeFileSync(this.rollbackPath, JSON.stringify(list, null, 2), { mode: 0o600 });
+    } catch {}
+  }
+
+  saveRollbackRecord(record) {
+    if (!record || !record.taskId) return null;
+    const next = { ...record, taskId: String(record.taskId), updatedAt: record.updatedAt || new Date().toISOString() };
+    this.rollbacks.set(next.taskId, next);
+    this._saveRollbacks();
+    return summarizeRecord(next);
+  }
+
+  getRollbackRecord(taskId) {
+    const record = this.rollbacks.get(String(taskId || ''));
+    return record ? summarizeRecord(record) : null;
+  }
+
+  latestRollbackForSession(sessionId) {
+    const wanted = String(sessionId || '');
+    let latest = null;
+    for (const record of this.rollbacks.values()) {
+      if (record.sessionId !== wanted) continue;
+      if (!latest || String(record.updatedAt || record.createdAt || '') > String(latest.updatedAt || latest.createdAt || '')) latest = record;
+    }
+    return latest ? summarizeRecord(latest) : null;
+  }
+
+  async rollbackApply(taskId) {
+    const id = String(taskId || '');
+    const record = this.rollbacks.get(id);
+    if (!record) return { ok: false, error: '未找到该任务的回退记录' };
+    if (record.status === 'rolled_back') return { ok: false, error: '该任务已经回退过' };
+    if (record.status !== 'ready') return { ok: false, error: '该任务没有可回退的远端改动' };
+    const protocol = record.protocol || 'ssh';
+    const sshConfig = this._sshConfigFor(record.sessionId, record.connectionId, protocol, this.store);
+    if (!sshConfig) return { ok: false, error: '连接缺少 SSH 通道配置，无法执行回退' };
+    let adapter = null;
+    try {
+      const existingClient =
+        protocol === 'ssh' && this.sshTerminalManager && typeof this.sshTerminalManager.getClientForConnection === 'function'
+          ? this.sshTerminalManager.getClientForConnection(record.connectionId)
+          : null;
+      adapter = new SshAgentAdapter(sshConfig, existingClient ? { client: existingClient } : {});
+      await adapter.connect();
+      const result = await applyRollback(record, adapter);
+      const at = new Date().toISOString();
+      record.lastRollback = { at, success: Boolean(result.success), actions: result.actions || [], failures: result.failures || [], error: result.error || '' };
+      if (result.success) {
+        record.status = 'rolled_back';
+        record.rolledBackAt = at;
+      } else {
+        record.status = 'rollback_partial';
+      }
+      record.updatedAt = at;
+      this.rollbacks.set(id, record);
+      this._saveRollbacks();
+      return { ok: Boolean(result.success), taskId: id, error: result.error || '', result, record: summarizeRecord(record) };
+    } catch (err) {
+      return { ok: false, taskId: id, error: err && err.message ? err.message : String(err), record: summarizeRecord(record) };
+    } finally {
+      if (adapter && adapter.ownsClient) {
+        try {
+          adapter.close();
+        } catch {}
+      }
+    }
   }
 
   _localRoots() {
@@ -301,10 +390,20 @@ class AgentManager {
         });
       });
 
+    const tracker = new TaskChangeTracker({
+      taskId,
+      sessionId,
+      connectionId,
+      sshProvider: getSshAdapter,
+      secrets,
+      persist: (record) => this.saveRollbackRecord({ ...record, protocol }),
+    });
+
     const runtime = new AgentRuntime({
       taskId,
       modelClient,
       decider,
+      tracker,
       tools,
       audit,
       emit: emitToRenderer,

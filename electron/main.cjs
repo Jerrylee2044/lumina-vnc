@@ -530,6 +530,9 @@ function registerIpc() {
   register('agent:status', (_event, sessionId) => agentManager.status(sessionId));
   register('agent:confirm-respond', (_event, confirmId, approved, actionHash, feedback) => agentManager.respondConfirm(confirmId, approved, actionHash, feedback));
   register('agent:ui-respond', (_event, requestId, result) => agentManager.respondUi(requestId, result));
+  register('agent:rollback-info', (_event, taskId) => agentManager.getRollbackRecord(taskId));
+  register('agent:rollback-latest', (_event, sessionId) => agentManager.latestRollbackForSession(sessionId));
+  register('agent:rollback-apply', (_event, taskId) => agentManager.rollbackApply(taskId));
   register('agent:register-session', (_event, info) => agentManager.registerSession(info || {}));
   register('agent:unregister-session', (_event, sessionId) => agentManager.unregisterSession(sessionId));
   register('agent:mcp-info', () =>
