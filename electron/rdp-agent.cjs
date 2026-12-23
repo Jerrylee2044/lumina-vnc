@@ -268,6 +268,17 @@ class AgentRdpManager {
     runAgentCommand(binary, ['--session', session.sessionName, '--json', 'disconnect'], { timeoutMs: 6000 }).catch(() => {});
   }
 
+  getSessionByConnection(connectionId) {
+    const id = String(connectionId || '');
+    if (!id) return null;
+    let found = null;
+    for (const session of this.sessions.values()) {
+      if (!session.closed && session.connectionId === id) found = session;
+    }
+    if (!found) return null;
+    return { id: found.id, sessionName: found.sessionName, connectionId: found.connectionId, closed: found.closed };
+  }
+
   async runSessionCommand(rdpId, args = []) {
     const session = this.sessions.get(String(rdpId || ''));
     if (!session) return { success: false, error: 'RDP 会话不存在或已关闭' };

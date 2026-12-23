@@ -70,6 +70,7 @@ function buildSystemPrompt(session, settings = {}) {
       ? 'SSH 命令会在用户面前可见的交互式控制台（终端）中输入并执行，请直接用终端工具操作并观察结果，保持命令清晰可读。'
       : 'GUI 操作会直接发送到用户正在观看的远程桌面，请等待截图验证后再继续。',
     'GUI 坐标规则：调用 gui_screenshot 获取画面后，gui_click / gui_move / gui_scroll 的 x、y 使用最近一张截图的图像像素坐标（0..imageWidth, 0..imageHeight），系统会自动换算为远程分辨率。执行坐标动作前必须先截图。',
+    'Harness 识别与控制流程：Windows RDP 优先调用 ui_snapshot 获取 UI Automation 元素引用（@eN）与带标注截图，再用 ui_click / ui_fill / ui_toggle / ui_select / ui_expand 按引用操作；查找文字用 locate_text（@tN）；等待加载、弹窗或文本出现用 ui_wait（text/stable/change/element/time）；看不清细节用 gui_inspect（可传 ref 或区域）放大查看。其他协议先 ui_snapshot 获取带坐标网格的截图，再用 gui_click 坐标操作。每次动作后系统会自动截图验证并给出 changed=true/false；若 changed=false 不要假定成功，应重新观察或调整策略。',
     '安全原则：不尝试提权，不修改系统安全配置，不读取或泄露凭据、私钥、令牌；删除、格式化、关机等高风险动作会被拦截。需要确认时等待用户决定，被拒绝后应重新规划或结束。',
     '处理大段文本或大文件写入（例如数百首诗、长脚本、长配置）：优先使用 sftp_write 分块写入并用 append=true 逐段追加，每次控制在一两千字左右；避免用超长 ssh_exec heredoc 写文件。每写完一块检查成功状态，全部完成后用 sftp_list 检查目标目录中的文件与大小作为验证证据，不要反复提交相同内容。',
     '长耗时任务（下载大文件、安装、构建等）：不要把耗时命令放在前台等待。后台启动时务必重定向三个标准流并输出进程号，例如 `nohup <命令> </dev/null >/路径/task.log 2>&1 & echo $!`，然后使用短命令（`ps -p <PID>`、`tail -n 20 日志`、`ls -l`）配合不超过 10 秒的短 sleep 轮询进度；不要执行超过 30 秒的 sleep 或超长前台命令。若某条命令确实需要更长时间，可设置 timeout_ms（最大 120000）；单次工具超时会返回失败结果，你可以继续观察后重新规划，不需要放弃任务。',
@@ -275,8 +276,9 @@ function createModelClient({ baseUrl, model, apiKey, fetchImpl, maxTokens = 2048
   return { chat };
 }
 
-const ACT_TOOL_RE = /^(gui_click|gui_move|gui_scroll|gui_type|gui_key|gui_chord|gui_clipboard_set|sftp_write|sftp_upload|sftp_download|ssh_exec)$/;
-const GUI_ACT_TOOL_RE = /^(gui_click|gui_move|gui_scroll|gui_type|gui_key|gui_chord|gui_clipboard_set)$/;
+const ACT_TOOL_RE = /^(gui_click|gui_move|gui_scroll|gui_type|gui_key|gui_chord|gui_clipboard_set|sftp_write|sftp_upload|sftp_download|ssh_exec|ui_click|ui_fill|ui_toggle|ui_select|ui_expand|ui_focus_window)$/;
+const GUI_ACT_TOOL_RE = /^(gui_click|gui_move|gui_scroll|gui_type|gui_key|gui_chord|gui_clipboard_set|ui_click|ui_fill|ui_toggle|ui_select|ui_expand|ui_focus_window)$/;
+const CHANGE_SENSITIVE_RE = /^(gui_click|gui_type|gui_key|gui_chord|ui_click|ui_fill|ui_toggle|ui_select|ui_expand|ui_focus_window)$/;
 
 class AgentRuntime {
   constructor(deps = {}) {
@@ -367,6 +369,8 @@ class AgentRuntime {
     let consecutiveFailures = 0;
     let settled = false;
     const lastShot = { metadata: null };
+    let lastFrameHash = '';
+    let consecutiveNoChange = 0;
     const readCache = new Map();
     const recentActs = new Map();
 
@@ -485,6 +489,8 @@ class AgentRuntime {
           let result = null;
           let image = '';
           let verifyImage = '';
+          const beforeFrameHash = lastFrameHash;
+          let shotKind = 'full';
           let decision = null;
 
           try {
@@ -685,17 +691,17 @@ class AgentRuntime {
               }
             }
 
-            if (result && result.success && call.name === 'gui_screenshot') {
+            if (result && result.success && typeof result.image === 'string' && result.image.startsWith('data:')) {
+              shotKind = result.shotKind === 'crop' ? 'crop' : 'full';
               const remoteWidth = Number(result.remoteWidth) || Number(result.width) || 0;
               const remoteHeight = Number(result.remoteHeight) || Number(result.height) || 0;
               const imageWidth = Number(result.imageWidth) || Number(result.width) || remoteWidth;
               const imageHeight = Number(result.imageHeight) || Number(result.height) || remoteHeight;
-              if (remoteWidth > 0 && remoteHeight > 0) {
+              if (shotKind === 'full' && remoteWidth > 0 && remoteHeight > 0) {
                 lastShot.metadata = { remoteWidth, remoteHeight, imageWidth: imageWidth || remoteWidth, imageHeight: imageHeight || remoteHeight };
+                lastFrameHash = crypto.createHash('sha256').update(result.image).digest('hex');
               }
-              if (this.vision && typeof result.image === 'string' && result.image.startsWith('data:')) {
-                image = result.image;
-              }
+              if (this.vision) image = result.image;
             }
 
             // Automatic verification observation after every state-changing action.
@@ -723,17 +729,37 @@ class AgentRuntime {
                   if (remoteWidth > 0 && remoteHeight > 0) {
                     lastShot.metadata = { remoteWidth, remoteHeight, imageWidth: imageWidth || remoteWidth, imageHeight: imageHeight || remoteHeight };
                   }
+                  const afterHash = typeof verifyShot.image === 'string' && verifyShot.image.startsWith('data:')
+                    ? crypto.createHash('sha256').update(verifyShot.image).digest('hex')
+                    : '';
+                  const changed = beforeFrameHash && afterHash ? beforeFrameHash !== afterHash : null;
+                  if (afterHash) lastFrameHash = afterHash;
                   result.verification = {
                     observed: true,
                     type: 'screenshot',
+                    changed,
                     remoteWidth,
                     remoteHeight,
                     imageWidth,
                     imageHeight,
-                    note: '动作后已重新截取真实画面作为验证证据',
+                    note:
+                      changed === false
+                        ? '动作后画面未检测到明显变化，请重新观察确认操作是否生效'
+                        : changed === true
+                          ? '动作后画面已发生变化，已重新截图作为验证证据'
+                          : '动作后已重新截取真实画面作为验证证据',
                   };
+                  if (CHANGE_SENSITIVE_RE.test(call.name) && changed === false) {
+                    consecutiveNoChange += 1;
+                    this._log('warn', `动作后画面未检测到明显变化：${summarizeAction(call.name, redactDeep(execArgs))}`, { step: stepCount, tool: call.name });
+                  } else if (changed === true) {
+                    consecutiveNoChange = 0;
+                  }
                   if (this.vision && typeof verifyShot.image === 'string' && verifyShot.image.startsWith('data:')) {
                     verifyImage = verifyShot.image;
+                  }
+                  if (consecutiveNoChange >= 4) {
+                    throw new AgentStopError('连续 4 次操作后画面未检测到变化，已停止任务；请重新观察界面或调整策略', 'no_progress');
                   }
                 } else {
                   result.verification = { observed: false, type: 'screenshot', error: (verifyShot && verifyShot.error) || '无法在动作后观察画面' };
@@ -770,13 +796,18 @@ class AgentRuntime {
           pendingToolMessages.push({ role: 'tool', tool_call_id: call.id, content: toolText });
           if (image && this.vision) {
             const meta = lastShot.metadata || {};
+            const cropText =
+              shotKind === 'crop'
+                ? `（局部放大图，区域：x=${safeResult.region ? safeResult.region.x : '?'}, y=${safeResult.region ? safeResult.region.y : '?'}, w=${safeResult.region ? safeResult.region.width : '?'}, h=${safeResult.region ? safeResult.region.height : '?'}；不改变整体截图坐标映射）`
+                : '';
+            const caption =
+              shotKind === 'crop'
+                ? `以下是 ${call.name} 返回的局部放大截图${cropText}，请据此识别细节。`
+                : `以下是 ${call.name} 返回的截图：remoteWidth=${meta.remoteWidth}，remoteHeight=${meta.remoteHeight}，imageWidth=${meta.imageWidth}，imageHeight=${meta.imageHeight}。${call.name === 'gui_screenshot' ? '后续坐标请使用这张截图的图像像素坐标。' : '请结合工具返回的结构化元素引用或坐标进行后续操作。'}`;
             pendingVisualMessages.push({
               role: 'user',
               content: [
-                {
-                  type: 'text',
-                  text: `以下是 gui_screenshot 返回的截图：remoteWidth=${meta.remoteWidth}，remoteHeight=${meta.remoteHeight}，imageWidth=${meta.imageWidth}，imageHeight=${meta.imageHeight}。后续坐标请使用这张截图的图像像素坐标。`,
-                },
+                { type: 'text', text: caption },
                 { type: 'image_url', image_url: { url: image } },
               ],
             });
@@ -806,6 +837,10 @@ class AgentRuntime {
             error: safeResult.error || '',
             durationMs: this.now() - stepStarted,
             verification: safeResult.verification || null,
+            changed:
+              safeResult.verification && typeof safeResult.verification.changed === 'boolean'
+                ? safeResult.verification.changed
+                : undefined,
             executedIn: safeResult.executedIn || '',
           });
           this._audit({

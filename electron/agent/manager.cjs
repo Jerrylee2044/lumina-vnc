@@ -6,6 +6,7 @@ const { AgentRuntime, createModelClient } = require('./runtime.cjs');
 const { ToolRouter } = require('./tools.cjs');
 const { SshAgentAdapter } = require('./ssh-adapter.cjs');
 const { TerminalShellExecutor } = require('./terminal-adapter.cjs');
+const { SessionHarness } = require('./harness.cjs');
 const { RendererGuiBridge } = require('./gui-bridge.cjs');
 const { createAuditLogger } = require('./audit.cjs');
 const { defaultLocalRoots, normalizeSafetyMode } = require('./policy.cjs');
@@ -149,6 +150,25 @@ class AgentManager {
       return this.sshTerminalManager.getRecentOutputByConnection(connectionId) || '';
     };
 
+    const rdpSessionProvider = () => {
+      if (protocol !== 'rdp' || !connectionId || !this.agentRdpManager) return null;
+      if (typeof this.agentRdpManager.getSessionByConnection !== 'function') return null;
+      const session = this.agentRdpManager.getSessionByConnection(connectionId);
+      if (!session) return null;
+      return {
+        id: session.id,
+        command: (args) => this.agentRdpManager.runSessionCommand(session.id, args),
+      };
+    };
+    const harness = new SessionHarness({
+      gui: guiAdapter,
+      rdpSessionProvider,
+      settings: agentConfig,
+      sessionId,
+      connectionId,
+      protocol,
+    });
+
     const termId = options.termId ? String(options.termId) : null;
     const shellExecutor =
       protocol === 'ssh' && this.sshTerminalManager
@@ -156,6 +176,7 @@ class AgentManager {
         : null;
     const tools = new ToolRouter({
       gui: guiAdapter,
+      harness,
       sshProvider: getSshAdapter,
       shellProvider: async () => (shellExecutor && shellExecutor.hasSession() ? shellExecutor : null),
       terminalProvider,

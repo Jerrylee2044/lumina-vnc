@@ -1,5 +1,20 @@
 import { cssToRemote, remoteToCss, type Point, type RectLike, type Size } from './agentCoords';
 
+export interface ScreenshotAnnotation {
+  ref: string;
+  label?: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  source?: string;
+}
+
+export interface CaptureFrameOptions {
+  annotations?: ScreenshotAnnotation[];
+  grid?: boolean;
+}
+
 export interface CapturedFrame {
   image: string;
   remoteWidth: number;
@@ -7,6 +22,8 @@ export interface CapturedFrame {
   imageWidth: number;
   imageHeight: number;
   format: 'jpeg';
+  annotationCount?: number;
+  grid?: boolean;
 }
 
 export interface DecodedKey {
@@ -87,7 +104,12 @@ export function decodeKey(raw: string): DecodedKey | null {
   return null;
 }
 
-export function captureCanvasFrame(canvas: HTMLCanvasElement, maxWidth = 1280, quality = 0.68): CapturedFrame | null {
+export function captureCanvasFrame(
+  canvas: HTMLCanvasElement,
+  maxWidth = 1280,
+  quality = 0.68,
+  options: CaptureFrameOptions = {}
+): CapturedFrame | null {
   const remoteWidth = canvas.width;
   const remoteHeight = canvas.height;
   if (!remoteWidth || !remoteHeight) return null;
@@ -102,8 +124,85 @@ export function captureCanvasFrame(canvas: HTMLCanvasElement, maxWidth = 1280, q
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, imageWidth, imageHeight);
   ctx.drawImage(canvas, 0, 0, remoteWidth, remoteHeight, 0, 0, imageWidth, imageHeight);
+  const sx = imageWidth / remoteWidth;
+  const sy = imageHeight / remoteHeight;
+
+  if (options.grid) {
+    ctx.save();
+    ctx.font = '10px Inter, "Noto Sans CJK SC", sans-serif';
+    ctx.lineWidth = 1;
+    const step = 100;
+    for (let rx = 0; rx <= remoteWidth; rx += step) {
+      const x = Math.round(rx * sx) + 0.5;
+      ctx.strokeStyle = rx % 200 === 0 ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.1)';
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, imageHeight);
+      ctx.stroke();
+      if (rx % 200 === 0 && rx > 0 && rx < remoteWidth) {
+        ctx.fillStyle = 'rgba(10,14,24,0.65)';
+        ctx.fillRect(x + 2, 2, 30, 13);
+        ctx.fillStyle = 'rgba(255,255,255,0.78)';
+        ctx.fillText(String(rx), x + 4, 12);
+      }
+    }
+    for (let ry = 0; ry <= remoteHeight; ry += step) {
+      const y = Math.round(ry * sy) + 0.5;
+      ctx.strokeStyle = ry % 200 === 0 ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.1)';
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(imageWidth, y);
+      ctx.stroke();
+      if (ry % 200 === 0 && ry > 0 && ry < remoteHeight) {
+        ctx.fillStyle = 'rgba(10,14,24,0.65)';
+        ctx.fillRect(2, y + 2, 30, 13);
+        ctx.fillStyle = 'rgba(255,255,255,0.78)';
+        ctx.fillText(String(ry), 4, y + 12);
+      }
+    }
+    ctx.restore();
+  }
+
+  let annotationCount = 0;
+  if (Array.isArray(options.annotations) && options.annotations.length) {
+    ctx.save();
+    ctx.font = '11px Inter, "Noto Sans CJK SC", sans-serif';
+    ctx.textBaseline = 'top';
+    for (const item of options.annotations.slice(0, 90)) {
+      if (!item) continue;
+      const ax = Number(item.x);
+      const ay = Number(item.y);
+      const aw = Number(item.width);
+      const ah = Number(item.height);
+      if (!Number.isFinite(ax) || !Number.isFinite(ay) || !(aw > 0) || !(ah > 0)) continue;
+      const x = Math.max(0, Math.round(ax * sx));
+      const y = Math.max(0, Math.round(ay * sy));
+      const w = Math.max(1, Math.min(imageWidth - x, Math.round(aw * sx)));
+      const h = Math.max(1, Math.min(imageHeight - y, Math.round(ah * sy)));
+      if (w < 2 || h < 2) continue;
+      const color = item.source === 'ocr' ? '#f59e0b' : '#4f8cff';
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x + 0.5, y + 0.5, w, h);
+      ctx.fillStyle = item.source === 'ocr' ? 'rgba(245,158,11,0.12)' : 'rgba(79,140,255,0.12)';
+      ctx.fillRect(x, y, w, h);
+      const label = `${item.ref}${item.label ? ` ${item.label}` : ''}`.slice(0, 26);
+      const tw = Math.min(imageWidth - x, Math.max(30, ctx.measureText(label).width + 8));
+      const ly = y + 2 + 15 > imageHeight ? Math.max(0, y - 17) : y + 2;
+      ctx.fillStyle = item.source === 'ocr' ? 'rgba(180,83,9,0.92)' : 'rgba(37,99,235,0.92)';
+      ctx.fillRect(x, ly, tw, 15);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(label, x + 4, ly + 2, Math.max(8, tw - 6));
+      annotationCount += 1;
+    }
+    ctx.restore();
+  }
+
   const image = out.toDataURL('image/jpeg', quality);
-  return { image, remoteWidth, remoteHeight, imageWidth, imageHeight, format: 'jpeg' };
+  const frame: CapturedFrame = { image, remoteWidth, remoteHeight, imageWidth, imageHeight, format: 'jpeg' };
+  if (annotationCount) frame.annotationCount = annotationCount;
+  if (options.grid) frame.grid = true;
+  return frame;
 }
 
 function viewportRect(el: HTMLElement): RectLike {

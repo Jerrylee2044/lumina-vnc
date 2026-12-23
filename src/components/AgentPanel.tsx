@@ -43,6 +43,7 @@ interface AgentStepView {
   error?: string;
   durationMs?: number;
   executedIn?: string;
+  changed?: boolean;
 }
 
 interface AgentLogView {
@@ -214,6 +215,7 @@ export function AgentPanel({
               error: event.error || '',
               durationMs: event.durationMs,
               executedIn: event.executedIn || '',
+              changed: typeof event.changed === 'boolean' ? event.changed : undefined,
             };
             if (found >= 0) next[found] = { ...next[found], ...entry };
             else next.push(entry);
@@ -551,6 +553,7 @@ export function AgentPanel({
                       <code>{item.tool}</code>
                       {item.executedIn === 'terminal' ? ' · 控制台' : ''}
                       {item.risk ? ` · ${RISK_LABEL[item.risk] || item.risk}` : ''}
+                      {item.changed === true ? ' · 画面已变化' : item.changed === false ? ' · 画面未变化' : ''}
                       {item.durationMs != null ? ` · ${item.durationMs} ms` : ''}
                     </span>
                     {item.error && <em>{item.error}</em>}

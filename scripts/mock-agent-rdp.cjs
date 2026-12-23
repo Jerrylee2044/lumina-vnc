@@ -66,12 +66,53 @@ if (process.argv[2] === '--serve') {
 }
 
 const args = parseArgs(process.argv.slice(2));
-if (process.argv.includes('automate')) {
-  console.log(JSON.stringify({ success: true, data: { snapshot: 'mock-ui-snapshot: [Button "OK"]' } }));
+const argv = process.argv.slice(2);
+const automateIdx = argv.indexOf('automate');
+if (automateIdx >= 0) {
+  const sub = argv[automateIdx + 1] || '';
+  appendLog({ cli: 'automate', sub, args: argv.slice(automateIdx + 2) });
+  const ok = { success: true, data: { type: 'ok' } };
+  if (sub === 'snapshot') {
+    console.log(JSON.stringify({
+      success: true,
+      data: {
+        type: 'snapshot',
+        snapshot_id: 'mock-snap',
+        ref_count: 4,
+        truncated: false,
+        max_depth: 10,
+        root: {
+          role: 'Window',
+          name: 'Mock App',
+          children: [
+            { ref: 1, role: 'Button', name: '确定', bounds: { x: 100, y: 100, width: 120, height: 40 }, states: ['enabled'], patterns: ['invoke'] },
+            { ref: 2, role: 'Edit', name: '名称', automation_id: 'NameBox', bounds: { x: 100, y: 180, width: 240, height: 32 }, value: '', patterns: ['value'] },
+            { ref: 3, role: 'CheckBox', name: '启用', bounds: { x: 100, y: 240, width: 24, height: 24 }, states: ['enabled'], patterns: ['toggle'] },
+            { ref: 4, role: 'Text', name: '状态文本', bounds: { x: 100, y: 300, width: 160, height: 24 } },
+          ],
+        },
+      },
+    }));
+    process.exit(0);
+  }
+  if (sub === 'get') {
+    console.log(JSON.stringify({ success: true, data: { name: '名称', value: argv[automateIdx + 3] || '', states: [], bounds: { x: 100, y: 180, width: 240, height: 32 } } }));
+    process.exit(0);
+  }
+  if (sub === 'window' && argv[automateIdx + 2] === 'list') {
+    console.log(JSON.stringify({ success: true, data: { type: 'window_list', windows: [{ title: 'Mock App', process_name: 'mock.exe', process_id: 1234 }] } }));
+    process.exit(0);
+  }
+  console.log(JSON.stringify(ok));
   process.exit(0);
 }
-if (process.argv.includes('locate')) {
-  console.log(JSON.stringify({ success: true, data: { matches: [{ text: 'mock text', x: 10, y: 20 }], total_lines: 1 } }));
+const locateIdx = argv.indexOf('locate');
+if (locateIdx >= 0) {
+  const query = argv[locateIdx + 1] || '';
+  const matches = query && !argv.includes('--all')
+    ? [{ text: `${query} 按钮`, x: 200, y: 340, width: 120, height: 28, center_x: 260, center_y: 354 }]
+    : [];
+  console.log(JSON.stringify({ success: true, data: { type: 'locate_result', matches, total_words: 12 } }));
   process.exit(0);
 }
 if (args.command === 'disconnect') {

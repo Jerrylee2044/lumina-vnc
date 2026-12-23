@@ -2066,9 +2066,61 @@ export function SessionWorkspace({
       if (!target) return fail('当前没有可截取的远程画面');
       const canvas = target.kind === 'vnc' ? target.rfb?._display?._backbuffer || target.rfb?._canvas : target.canvas;
       if (!canvas || !canvas.width || !canvas.height) return fail('当前没有可截取的远程画面');
-      const frame = captureCanvasFrame(canvas, 1280, 0.68);
+      const annotations = Array.isArray(a.annotations)
+        ? a.annotations.filter((it: any) => it && Number.isFinite(Number(it.x)) && Number.isFinite(Number(it.y)) && Number(it.width) > 0 && Number(it.height) > 0)
+        : [];
+      const frame = captureCanvasFrame(canvas, 1280, 0.68, {
+        annotations,
+        grid: Boolean(a.grid),
+      });
       if (!frame) return fail('无法压缩远程画面');
       return { success: true, ...frame, capturedAt: Date.now() };
+    }
+
+    if (tool === 'gui_inspect') {
+      const target = getTarget();
+      if (!target) return fail('当前没有可查看的远程画面');
+      const canvas = target.kind === 'vnc' ? target.rfb?._display?._backbuffer || target.rfb?._canvas : target.canvas;
+      if (!canvas || !canvas.width || !canvas.height) return fail('当前没有可查看的远程画面');
+      const fullW = canvas.width;
+      const fullH = canvas.height;
+      const rx = Math.max(0, Math.min(fullW - 1, Math.round(Number(a.x) || 0)));
+      const ry = Math.max(0, Math.min(fullH - 1, Math.round(Number(a.y) || 0)));
+      const rw = Math.max(1, Math.min(fullW - rx, Math.round(Number(a.width) || 0)));
+      const rh = Math.max(1, Math.min(fullH - ry, Math.round(Number(a.height) || 0)));
+      if (!Number.isFinite(rx) || !Number.isFinite(ry) || !(Number(a.width) > 0) || !(Number(a.height) > 0)) {
+        return fail('需要提供有效的裁剪区域 x / y / width / height');
+      }
+      const requestedScale = Number(a.scale);
+      const scale = Number.isFinite(requestedScale) && requestedScale > 0
+        ? Math.min(6, Math.max(0.5, requestedScale))
+        : Math.min(4, Math.max(1, Math.min(1280 / rw, 900 / rh)));
+      const outW = Math.max(1, Math.min(1600, Math.round(rw * scale)));
+      const outH = Math.max(1, Math.min(1400, Math.round(rh * scale)));
+      const out = document.createElement('canvas');
+      out.width = outW;
+      out.height = outH;
+      const ctx = out.getContext('2d');
+      if (!ctx) return fail('无法创建放大画布');
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(canvas, rx, ry, rw, rh, 0, 0, outW, outH);
+      let image = out.toDataURL('image/png');
+      let format = 'png';
+      if (image.length > 1800000) {
+        image = out.toDataURL('image/jpeg', 0.88);
+        format = 'jpeg';
+      }
+      return {
+        success: true,
+        image,
+        format,
+        remoteWidth: fullW,
+        remoteHeight: fullH,
+        imageWidth: outW,
+        imageHeight: outH,
+        crop: { x: rx, y: ry, width: rw, height: rh },
+        shotKind: 'crop',
+      };
     }
 
     if (tool === 'ui_snapshot' || tool === 'locate_text') {

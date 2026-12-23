@@ -48,6 +48,15 @@ const SAFE_AUTO_TOOLS = new Set([
   'gui_screenshot',
   'ui_snapshot',
   'locate_text',
+  'ui_click',
+  'ui_fill',
+  'ui_toggle',
+  'ui_select',
+  'ui_expand',
+  'ui_windows',
+  'ui_focus_window',
+  'ui_wait',
+  'gui_inspect',
   'gui_clipboard_get',
   'observe_terminal',
   'ssh_system_status',
@@ -76,6 +85,15 @@ const TOOL_RISK = {
   gui_clipboard_set: 'medium',
   ui_snapshot: 'read',
   locate_text: 'read',
+  ui_click: 'low',
+  ui_fill: 'low',
+  ui_toggle: 'low',
+  ui_select: 'low',
+  ui_expand: 'low',
+  ui_windows: 'read',
+  ui_focus_window: 'low',
+  ui_wait: 'read',
+  gui_inspect: 'read',
 };
 
 function stripQuotes(value) {
@@ -292,6 +310,24 @@ function summarizeAction(name, args) {
       return '获取远程 UI 自动化元素快照';
     case 'locate_text':
       return `在远程画面定位文本：${a.text || ''}`;
+    case 'ui_click':
+      return `点击界面元素 ${a.ref || ''}${a.clickCount === 2 ? '（双击）' : ''}`;
+    case 'ui_fill':
+      return `填写元素 ${a.ref || ''}：${truncateSummary(redactString(String(a.text || '')))}`;
+    case 'ui_toggle':
+      return `切换元素状态 ${a.ref || ''}${a.state ? ` → ${a.state}` : ''}`;
+    case 'ui_select':
+      return `选择元素 ${a.ref || ''}${a.item ? ` 的子项 ${a.item}` : ''}`;
+    case 'ui_expand':
+      return `展开元素 ${a.ref || ''}`;
+    case 'ui_windows':
+      return '列出远程 Windows 窗口';
+    case 'ui_focus_window':
+      return `切换远程窗口焦点：${a.selector || a.title || ''}`;
+    case 'ui_wait':
+      return `等待界面条件：${a.condition || ''}${a.text ? ` "${a.text}"` : ''}${a.selector ? ` ${a.selector}` : ''}`;
+    case 'gui_inspect':
+      return `放大查看远程画面区域${a.ref ? ` ${a.ref}` : ''}`;
     default:
       return `调用工具 ${name}`;
   }

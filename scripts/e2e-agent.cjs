@@ -77,6 +77,32 @@ function readBody(req) {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ choices: [{ message }], usage: { total_tokens: 42 } }));
     };
+    if (task.includes('Harness测试')) {
+      if (toolCount === 0) {
+        send({
+          role: 'assistant',
+          content: null,
+          tool_calls: [{ id: 'call_snapshot', type: 'function', function: { name: 'ui_snapshot', arguments: '{}' } }],
+        });
+        return;
+      }
+      if (toolCount === 1) {
+        send({
+          role: 'assistant',
+          content: null,
+          tool_calls: [
+            {
+              id: 'call_inspect',
+              type: 'function',
+              function: { name: 'gui_inspect', arguments: JSON.stringify({ x: 100, y: 100, width: 400, height: 300 }) },
+            },
+          ],
+        });
+        return;
+      }
+      send({ role: 'assistant', content: 'Harness 快照与局部放大完成。' });
+      return;
+    }
     if (!task.includes('点击画面')) {
       send({ role: 'assistant', content: '未识别的测试任务' });
       return;
@@ -289,6 +315,25 @@ function readBody(req) {
     );
     const cancelledText = (await page.locator('.agent-panel').innerText()).replace(/\n+/g, ' | ');
     check('running Agent task can be cancelled and shows cancelled state', cancelledText.includes('已取消') && cancelledText.includes('任务已取消'), cancelledText.slice(0, 180));
+
+    /* ---------------- Harness: grid snapshot + cropped inspect ---------------- */
+    await page.locator('.agent-panel .agent-task-input').fill('Harness测试：快照与放大');
+    await page.locator('.agent-panel .agent-run-btn').click();
+    await page.waitForFunction(
+      () => {
+        const text = document.querySelector('.agent-panel')?.innerText || '';
+        return text.includes('Harness 快照与局部放大完成');
+      },
+      null,
+      { timeout: 15000 }
+    );
+    await page.waitForTimeout(300);
+    const harnessText = (await page.locator('.agent-panel').innerText()).replace(/\n+/g, ' | ');
+    check(
+      'ui_snapshot returns grid screenshot and gui_inspect returns cropped detail via real renderer bridge',
+      harnessText.includes('ui_snapshot') && harnessText.includes('gui_inspect') && harnessText.includes('Harness 快照与局部放大完成') && requests.some((r) => (r.messages || []).some((m) => Array.isArray(m.content) && m.content.some((part) => part.type === 'text' && String(part.text || '').includes('局部放大')))),
+      harnessText.slice(0, 200)
+    );
 
     /* ---------------- Audit JSONL + redaction ---------------- */
     const auditPath = path.join(userData, 'agent-audit.jsonl');

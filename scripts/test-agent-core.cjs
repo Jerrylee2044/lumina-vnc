@@ -6,6 +6,7 @@ const { mapPoint, cssToRemote, remoteToCss, screenshotToRemote } = require('../e
 const { evaluatePolicy, createConfirmBinding, hashAction, isReadOnlyCommand } = require('../electron/agent/policy.cjs');
 const { AgentRuntime, withTimeout, AgentStopError } = require('../electron/agent/runtime.cjs');
 const { createAuditLogger } = require('../electron/agent/audit.cjs');
+const { SessionHarness, parseSnapshotData } = require('../electron/agent/harness.cjs');
 
 const results = [];
 const check = (name, cond, extra = '') => {
@@ -595,6 +596,198 @@ async function main() {
         'long shell commands bypass the terminal line limit while short commands stay visible in console',
         longRes.success && longRes.executedIn === 'exec' && !shellAfterLong && execAfterLong && shortRes.success && shortRes.executedIn === 'terminal' && shellCalled,
         JSON.stringify({ long: longRes.executedIn, short: shortRes.executedIn })
+      );
+    }
+
+    /* ---------------- Session Harness: refs, annotated screenshots, OCR, waits ---------------- */
+    {
+      const snapshotData = {
+        type: 'snapshot',
+        snapshot_id: 'snap-1',
+        ref_count: 3,
+        truncated: false,
+        root: {
+          role: 'Window',
+          name: 'Demo',
+          children: [
+            { ref: 1, role: 'Button', name: '确定', bounds: { x: 100, y: 100, width: 120, height: 40 }, states: ['enabled'], patterns: ['invoke'] },
+            { ref: 2, role: 'Edit', name: '名称', bounds: { x: 100, y: 180, width: 240, height: 32 }, value: '' },
+            { ref: 3, role: 'CheckBox', name: '启用', bounds: { x: 100, y: 240, width: 24, height: 24 }, states: ['enabled'] },
+          ],
+        },
+      };
+      const parsed = parseSnapshotData(snapshotData);
+      check('harness parses UI Automation snapshot into refs with bounds and centers', parsed.elements.length === 3 && parsed.elements[0].ref === '@e1' && parsed.elements[0].center.x === 160 && parsed.elements[0].center.y === 120 && parsed.elements[1].role === 'Edit', JSON.stringify(parsed.elements.map((e) => e.ref)));
+
+      const guiCalls = [];
+      const rdpCalls = [];
+      const images = ['data:image/jpeg;base64,AAA', 'data:image/jpeg;base64,BBB'];
+      let shotIndex = 0;
+      const gui = {
+        async invoke(tool, args) {
+          guiCalls.push({ tool, args: JSON.parse(JSON.stringify(args || {})) });
+          if (tool === 'gui_screenshot') {
+            const image = images[Math.min(shotIndex, images.length - 1)];
+            shotIndex += 1;
+            return { success: true, image, remoteWidth: 1280, remoteHeight: 800, imageWidth: 1280, imageHeight: 800, format: 'jpeg' };
+          }
+          if (tool === 'gui_click' || tool === 'gui_type') return { success: true };
+          if (tool === 'gui_inspect') return { success: true, image: 'data:image/png;base64,CROP', format: 'png', imageWidth: 600, imageHeight: 400, crop: { x: args.x, y: args.y, width: args.width, height: args.height } };
+          return { success: true };
+        },
+      };
+      let failClick = false;
+      const rdp = {
+        async command(args) {
+          rdpCalls.push(args.slice());
+          if (args[0] === 'automate' && args[1] === 'snapshot') return { success: true, data: snapshotData };
+          if (args[0] === 'automate' && args[1] === 'click') return failClick ? { success: false, error: 'stale reference' } : { success: true, data: { clicked: true } };
+          if (args[0] === 'automate' && args[1] === 'get') return { success: true, data: { value: '你好世界' } };
+          if (args[0] === 'automate' && ['fill', 'toggle', 'select', 'expand'].includes(args[1])) return { success: true, data: { type: 'ok' } };
+          if (args[0] === 'automate' && args[1] === 'window' && args[2] === 'list') return { success: true, data: { windows: [{ title: '记事本', process_name: 'notepad.exe', process_id: 9 }] } };
+          if (args[0] === 'automate' && args[1] === 'window' && args[2] === 'focus') return { success: true, data: { type: 'ok' } };
+          if (args[0] === 'automate' && args[1] === 'wait-for') return { success: true, data: { type: 'ok' } };
+          if (args[0] === 'locate') return { success: true, data: { matches: [{ text: '保存', x: 300, y: 400, width: 80, height: 24, center_x: 340, center_y: 412 }], total_words: 5 } };
+          return { success: true };
+        },
+      };
+      const harness = new SessionHarness({ gui, rdpSessionProvider: () => ({ command: rdp.command }), settings: {} });
+
+      const shot = await harness.uiSnapshot();
+      const snapGui = guiCalls.find((c) => c.tool === 'gui_screenshot');
+      check(
+        'ui_snapshot builds annotated screenshot from UIA elements and keeps annotations in remote coordinates',
+        shot.success && shot.mode === 'uia' && shot.refCount === 3 && shot.summary.includes('@e1') && shot.shotKind === 'full' && snapGui && Array.isArray(snapGui.args.annotations) && snapGui.args.annotations.length === 3 && snapGui.args.annotations[0].ref === '@e1',
+        JSON.stringify({ refs: shot.refCount, ann: snapGui && snapGui.args.annotations && snapGui.args.annotations.length })
+      );
+      const refClick = await harness.uiClick({ ref: '@e1' });
+      check('ui_click resolves @ref through structured UIA click', refClick.success && refClick.action === 'uia-click' && rdpCalls.some((c) => c[0] === 'automate' && c[1] === 'click' && c[2] === '@e1'), JSON.stringify(refClick));
+      failClick = true;
+      const fallbackClick = await harness.uiClick({ ref: '@e1', clickCount: 2 });
+      const fallbackGui = guiCalls.filter((c) => c.tool === 'gui_click').pop();
+      check('ui_click falls back to coordinate click at element center when UIA click fails', fallbackClick.success && fallbackClick.action === 'coordinate-click' && fallbackClick.fallback === true && fallbackGui.args.x === 160 && fallbackGui.args.y === 120 && fallbackGui.args.clickCount === 2, JSON.stringify(fallbackClick));
+      failClick = false;
+
+      const fill = await harness.uiFill({ ref: '@e2', text: '你好世界' });
+      check('ui_fill uses UIA Fill and reads back value for verification', fill.success && fill.action === 'uia-fill' && fill.verifiedValue === '你好世界' && rdpCalls.some((c) => c[1] === 'fill' && c[2] === '@e2' && c[3] === '你好世界'), JSON.stringify(fill));
+      const toggle = await harness.uiToggle({ ref: '@e3', state: 'on' });
+      const sel = await harness.uiSelect({ ref: '@e1', item: '选项A' });
+      const expand = await harness.uiExpand({ ref: '@e1' });
+      check('ui_toggle / ui_select / ui_expand call structured automation actions', toggle.success && sel.success && expand.success && rdpCalls.some((c) => c[1] === 'toggle' && c.includes('--state')) && rdpCalls.some((c) => c[1] === 'select' && c.includes('--item')) && rdpCalls.some((c) => c[1] === 'expand'), JSON.stringify({ toggle: toggle.success, select: sel.success, expand: expand.success }));
+
+      const ocr = await harness.locateText({ text: '保存' });
+      const ocrClick = await harness.uiClick({ ref: '@t1' });
+      const ocrGui = guiCalls.filter((c) => c.tool === 'gui_click').pop();
+      check('locate_text assigns @tN refs and ui_click clicks OCR center coordinates', ocr.success && ocr.matches.length === 1 && ocr.matches[0].ref === '@t1' && ocrClick.success && ocrClick.action === 'coordinate-click' && ocrGui.args.x === 340 && ocrGui.args.y === 412 && ocr.annotationCount === undefined, JSON.stringify({ matches: ocr.matches, click: ocrClick }));
+
+      const invalidRef = await harness.uiClick({ ref: '@e99' });
+      check('invalid or stale element ref returns actionable error with available refs', !invalidRef.success && invalidRef.error.includes('@e99') && invalidRef.error.includes('ui_snapshot'), invalidRef.error);
+
+      const windows = await harness.uiWindows();
+      const focusWin = await harness.uiFocusWindow({ selector: '~*记事本*' });
+      check('ui_windows lists windows and ui_focus_window focuses by selector', windows.success && windows.windows.length === 1 && windows.summary.includes('记事本') && focusWin.success && rdpCalls.some((c) => c[1] === 'window' && c[2] === 'focus'), JSON.stringify({ windows: windows.windows && windows.windows.length }));
+
+      const inspect = await harness.guiInspect({ ref: '@e2' });
+      const inspectCall = guiCalls.filter((c) => c.tool === 'gui_inspect').pop();
+      check('gui_inspect resolves ref bounds and returns cropped zoom metadata without replacing full screenshot', inspect.success && inspect.shotKind === 'crop' && inspectCall.args.x === 100 && inspectCall.args.y === 180 && inspectCall.args.width === 240, JSON.stringify(inspect.region));
+
+      const waitTime = await harness.uiWait({ condition: 'time', ms: 20 });
+      const waitText = await harness.uiWait({ condition: 'text', text: '保存', timeout_ms: 1000 });
+      const waitElement = await harness.uiWait({ condition: 'element', selector: '@e1', timeout_ms: 1000 });
+      check('ui_wait supports time/text/element conditions with structured results', waitTime.success && waitText.success && waitText.matches[0].ref === '@t1' && waitElement.success && rdpCalls.some((c) => c[1] === 'wait-for'), JSON.stringify({ time: waitTime.success, text: waitText.success, element: waitElement.success }));
+
+      const stableGui = {
+        async invoke(tool) {
+          if (tool === 'gui_screenshot') return { success: true, image: 'data:image/jpeg;base64,SAME', remoteWidth: 800, remoteHeight: 600, imageWidth: 800, imageHeight: 600 };
+          return { success: true };
+        },
+      };
+      const stableHarness = new SessionHarness({ gui: stableGui, settings: {} });
+      const stable = await stableHarness.uiWait({ condition: 'stable', timeout_ms: 1200, poll_ms: 200, min_stable_ms: 200 });
+      let changeCount = 0;
+      const changeGui = {
+        async invoke(tool) {
+          if (tool === 'gui_screenshot') {
+            changeCount += 1;
+            return { success: true, image: `data:image/jpeg;base64,IMG${changeCount}`, remoteWidth: 800, remoteHeight: 600, imageWidth: 800, imageHeight: 600 };
+          }
+          return { success: true };
+        },
+      };
+      const change = await new SessionHarness({ gui: changeGui }).uiWait({ condition: 'change', timeout_ms: 1200, poll_ms: 200 });
+      check('ui_wait stable/change conditions observe screenshot hashes', stable.success && stable.condition === 'stable' && change.success && change.changed === true, JSON.stringify({ stable: stable.success, change: change.success }));
+    }
+
+    /* ---------------- Harness verification: changed detection & stagnation guard ---------------- */
+    {
+      const unchanged = makeRuntime({
+        script: [
+          { toolCalls: [{ name: 'gui_screenshot', args: {} }] },
+          { toolCalls: [{ name: 'gui_click', args: { x: 100, y: 100 } }] },
+          { content: '已完成并观察到画面未变化。', toolCalls: [] },
+        ],
+        handlers: { gui_click: () => ({ success: true }) },
+        settings: { safetyMode: 'full' },
+        session: { protocol: 'vnc' },
+      });
+      const resUnchanged = await unchanged.runtime.run('点击并验证');
+      const clickStep = unchanged.events.find((e) => e.type === 'step' && e.tool === 'gui_click' && e.status === 'done');
+      check(
+        'post-action verification reports changed=false when screenshots are identical',
+        resUnchanged.status === 'done' && clickStep && clickStep.changed === false && clickStep.verification && clickStep.verification.changed === false,
+        JSON.stringify({ status: resUnchanged.status, changed: clickStep && clickStep.changed })
+      );
+
+      let verifySeen = 0;
+      const changedRun = makeRuntime({
+        script: [
+          { toolCalls: [{ name: 'gui_screenshot', args: {} }] },
+          { toolCalls: [{ name: 'gui_click', args: { x: 100, y: 100 } }] },
+          { content: '画面已变化。', toolCalls: [] },
+        ],
+        handlers: {
+          gui_screenshot: (args) => {
+            if (args._verification) verifySeen += 1;
+            return {
+              success: true,
+              image: args._verification ? 'data:image/jpeg;base64,CHANGED' : 'data:image/jpeg;base64,AAAA',
+              remoteWidth: 1920,
+              remoteHeight: 1080,
+              imageWidth: 1280,
+              imageHeight: 720,
+            };
+          },
+          gui_click: () => ({ success: true }),
+        },
+        settings: { safetyMode: 'full' },
+        session: { protocol: 'vnc' },
+      });
+      const resChanged = await changedRun.runtime.run('点击并验证变化');
+      const changedStep = changedRun.events.find((e) => e.type === 'step' && e.tool === 'gui_click' && e.status === 'done');
+      check(
+        'post-action verification reports changed=true when the remote frame changes',
+        resChanged.status === 'done' && verifySeen >= 1 && changedStep && changedStep.changed === true && changedStep.verification && changedStep.verification.changed === true,
+        JSON.stringify({ status: resChanged.status, changed: changedStep && changedStep.changed, verifySeen })
+      );
+
+      const stagnant = makeRuntime({
+        script: [
+          { toolCalls: [{ name: 'gui_screenshot', args: {} }] },
+          { toolCalls: [{ name: 'gui_click', args: { x: 10, y: 10 } }] },
+          { toolCalls: [{ name: 'gui_click', args: { x: 20, y: 20 } }] },
+          { toolCalls: [{ name: 'gui_click', args: { x: 30, y: 30 } }] },
+          { toolCalls: [{ name: 'gui_click', args: { x: 40, y: 40 } }] },
+          { content: '不应到达', toolCalls: [] },
+        ],
+        handlers: { gui_click: () => ({ success: true }) },
+        settings: { safetyMode: 'full' },
+        session: { protocol: 'vnc' },
+      });
+      const resStagnant = await stagnant.runtime.run('点击多次无变化');
+      check(
+        'consecutive GUI actions without visual change trigger no-progress stop',
+        resStagnant.status === 'error' && resStagnant.error.includes('未检测到变化') && stagnant.calls.filter((c) => c.name === 'gui_click').length === 4,
+        JSON.stringify({ status: resStagnant.status, error: resStagnant.error, clicks: stagnant.calls.filter((c) => c.name === 'gui_click').length })
       );
     }
 

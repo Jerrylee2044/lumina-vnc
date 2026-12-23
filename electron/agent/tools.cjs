@@ -185,12 +185,12 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: 'ui_snapshot',
-    description: '获取远程 Windows UI Automation 结构化元素快照（仅 agent-rdp 引擎可用时）。优先于纯视觉点击。',
+    description: '获取远程界面的 Harness 结构化快照并返回带标注截图：Windows agent-rdp 使用 UI Automation 并分配 @eN 引用；其他协议返回带坐标网格的截图。优先用它识别界面元素，再配合 ui_click / ui_fill / ui_toggle / ui_select / ui_expand / ui_wait 操作。',
     parameters: { type: 'object', properties: {}, required: [] },
   },
   {
     name: 'locate_text',
-    description: '使用本地 OCR 在远程 Windows 画面中定位文本（仅 agent-rdp 引擎且启用 OCR 时可用）。',
+    description: '使用本地 OCR 在远程 Windows 画面中查找文本，返回 @tN 文本引用、远程坐标与带标注截图（需 Windows agent-rdp 且启用 OCR）。',
     parameters: {
       type: 'object',
       properties: {
@@ -198,6 +198,112 @@ const TOOL_DEFINITIONS = [
         pattern: { type: 'boolean', description: '是否使用通配符模式' },
       },
       required: ['text'],
+    },
+  },
+  {
+    name: 'ui_click',
+    description: '点击最近一次 ui_snapshot（@eN）或 locate_text（@tN）返回的元素引用。Windows UIA 优先使用结构化 Click，失败或 OCR 引用自动按中心坐标点击；执行前请先快照。',
+    parameters: {
+      type: 'object',
+      properties: {
+        ref: { type: 'string', description: '元素引用，如 @e5 或 @t2' },
+        button: { type: 'string', enum: ['left', 'right', 'middle'] },
+        clickCount: { type: 'integer', enum: [1, 2] },
+      },
+      required: ['ref'],
+    },
+  },
+  {
+    name: 'ui_fill',
+    description: '在最近快照的输入元素引用（@eN）中填写文本：Windows UIA 使用 Fill 结构化填充并尝试读取值验证；其他引用回退为点击后输入。',
+    parameters: {
+      type: 'object',
+      properties: {
+        ref: { type: 'string', description: '输入元素引用，如 @e5' },
+        text: { type: 'string', description: '要填入的文本' },
+      },
+      required: ['ref', 'text'],
+    },
+  },
+  {
+    name: 'ui_toggle',
+    description: '切换复选框/开关元素（@eN，Windows UI Automation TogglePattern）。',
+    parameters: {
+      type: 'object',
+      properties: {
+        ref: { type: 'string' },
+        state: { type: 'string', enum: ['on', 'off'] },
+      },
+      required: ['ref'],
+    },
+  },
+  {
+    name: 'ui_select',
+    description: '选择列表项/单选项元素（@eN，Windows UI Automation SelectionItemPattern）。',
+    parameters: {
+      type: 'object',
+      properties: {
+        ref: { type: 'string' },
+        item: { type: 'string', description: '可选：在容器内选择指定名称的子项' },
+      },
+      required: ['ref'],
+    },
+  },
+  {
+    name: 'ui_expand',
+    description: '展开菜单/树节点/组合框元素（@eN，Windows UI Automation ExpandCollapsePattern）。',
+    parameters: {
+      type: 'object',
+      properties: { ref: { type: 'string' } },
+      required: ['ref'],
+    },
+  },
+  {
+    name: 'ui_windows',
+    description: '列出远程 Windows 会话中的可见窗口（仅 Windows agent-rdp）。',
+    parameters: { type: 'object', properties: {}, required: [] },
+  },
+  {
+    name: 'ui_focus_window',
+    description: '切换焦点到指定 Windows 窗口（仅 Windows agent-rdp）；selector 可使用通配符如 ~*记事本*。',
+    parameters: {
+      type: 'object',
+      properties: { selector: { type: 'string', description: '窗口选择器或标题匹配' } },
+      required: ['selector'],
+    },
+  },
+  {
+    name: 'ui_wait',
+    description: '等待远程界面条件：text（等待 OCR 文本出现）、stable（等待画面稳定）、change（等待画面变化）、element（等待 UIA 元素状态 visible/enabled/gone）、time（短暂等待，最大 15 秒）。',
+    parameters: {
+      type: 'object',
+      properties: {
+        condition: { type: 'string', enum: ['text', 'stable', 'change', 'element', 'time'] },
+        text: { type: 'string' },
+        pattern: { type: 'boolean' },
+        selector: { type: 'string' },
+        state: { type: 'string', enum: ['visible', 'enabled', 'gone'] },
+        timeout_ms: { type: 'integer', description: '最大等待时间，默认 15000' },
+        poll_ms: { type: 'integer', description: '轮询间隔，默认 700' },
+        min_stable_ms: { type: 'integer', description: 'stable 条件所需稳定时长，默认 500' },
+      },
+      required: ['condition'],
+    },
+  },
+  {
+    name: 'gui_inspect',
+    description: '放大查看远程画面局部区域以识别细节（返回裁剪放大图，不改变后续 gui_click 坐标使用的整体截图）。可用 ref 指定元素，或用远程桌面像素 x/y/width/height。',
+    parameters: {
+      type: 'object',
+      properties: {
+        ref: { type: 'string' },
+        x: { type: 'number' },
+        y: { type: 'number' },
+        width: { type: 'number' },
+        height: { type: 'number' },
+        scale: { type: 'number' },
+      },
+      required: [],
     },
   },
 ];
@@ -228,8 +334,9 @@ function normalizeResult(name, result) {
 }
 
 class ToolRouter {
-  constructor({ gui, sshProvider, shellProvider, terminalProvider, emit, localRoots, settings } = {}) {
+  constructor({ gui, harness, sshProvider, shellProvider, terminalProvider, emit, localRoots, settings } = {}) {
     this.gui = gui || null;
+    this.harness = harness || null;
     this.sshProvider = sshProvider || null;
     this.shellProvider = shellProvider || null;
     this.terminalProvider = terminalProvider || null;
@@ -357,6 +464,41 @@ class ToolRouter {
           if (!resolved.ok) return normalizeResult(name, { success: false, error: resolved.reason });
           return normalizeResult(name, await adapter.downloadFile(remoteFile, resolved.path));
         }
+        case 'ui_snapshot': {
+          if (!this.harness) return normalizeResult(name, { success: false, error: '当前任务未启用 Harness 快照能力' });
+          return normalizeResult(name, redactDeep(await this.harness.uiSnapshot(a, { signal })));
+        }
+        case 'locate_text': {
+          if (this.harness) return normalizeResult(name, redactDeep(await this.harness.locateText(a, { signal })));
+          if (!this.gui) return normalizeResult(name, { success: false, error: '当前会话没有可用的远程桌面画面' });
+          return normalizeResult(name, redactDeep(await this.gui.invoke(name, a, { signal })));
+        }
+        case 'ui_click':
+        case 'ui_fill':
+        case 'ui_toggle':
+        case 'ui_select':
+        case 'ui_expand':
+        case 'ui_windows':
+        case 'ui_focus_window':
+        case 'ui_wait': {
+          if (!this.harness) return normalizeResult(name, { success: false, error: '当前任务未启用 Harness 能力' });
+          const method = {
+            ui_click: 'uiClick',
+            ui_fill: 'uiFill',
+            ui_toggle: 'uiToggle',
+            ui_select: 'uiSelect',
+            ui_expand: 'uiExpand',
+            ui_windows: 'uiWindows',
+            ui_focus_window: 'uiFocusWindow',
+            ui_wait: 'uiWait',
+          }[name];
+          return normalizeResult(name, redactDeep(await this.harness[method](a, { signal })));
+        }
+        case 'gui_inspect': {
+          if (this.harness) return normalizeResult(name, redactDeep(await this.harness.guiInspect(a, { signal })));
+          if (!this.gui) return normalizeResult(name, { success: false, error: '当前会话没有可用的远程桌面画面' });
+          return normalizeResult(name, redactDeep(await this.gui.invoke(name, a, { signal })));
+        }
         case 'gui_screenshot':
         case 'gui_move':
         case 'gui_scroll':
@@ -365,9 +507,7 @@ class ToolRouter {
         case 'gui_key':
         case 'gui_chord':
         case 'gui_clipboard_get':
-        case 'gui_clipboard_set':
-        case 'ui_snapshot':
-        case 'locate_text': {
+        case 'gui_clipboard_set': {
           if (!this.gui) return normalizeResult(name, { success: false, error: '当前会话没有可用的远程桌面画面' });
           const res = await this.gui.invoke(name, a, { signal });
           if (name === 'gui_screenshot' && res && typeof res.image === 'string' && res.image.startsWith('data:')) {
