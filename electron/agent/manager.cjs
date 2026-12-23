@@ -104,6 +104,7 @@ class AgentManager {
     const conn = connectionId && this.store ? this.store.listConnections().find((c) => c.id === connectionId) : null;
     const override = conn && conn.agentSafetyMode && conn.agentSafetyMode !== 'inherit' ? normalizeSafetyMode(conn.agentSafetyMode) : null;
     const safetyMode = override || normalizeSafetyMode(options.safetyMode || agentConfig.safetyMode);
+    const planMode = options.planMode != null ? Boolean(options.planMode) : Boolean(agentConfig.planMode);
     const secrets = this._secretsFor(connectionId, agentConfig);
     this.audit.secrets = []; // redaction is applied per-entry via explicit secrets below
     const audit = {
@@ -237,6 +238,7 @@ class AgentManager {
           risk: payload.risk,
           reason: payload.reason,
           actionHash: payload.actionHash,
+          planReview: Boolean(payload.planReview),
         });
       });
 
@@ -255,6 +257,9 @@ class AgentManager {
         safetyMode,
         vision: agentConfig.vision,
         localRoots,
+        planMode,
+        autoCompact: agentConfig.autoCompact,
+        permissionRules: agentConfig.permissionRules,
       },
       session: {
         id: sessionId,
@@ -271,7 +276,7 @@ class AgentManager {
     });
 
     this.runtimes.set(sessionId, { runtime, taskId, connectionId, sshAdapterPromise, getSshAdapter });
-    emitToRenderer({ type: 'state', status: 'starting', task, safetyMode });
+    emitToRenderer({ type: 'state', status: 'starting', task, safetyMode, planMode });
 
     runtime
       .run(task)
@@ -325,13 +330,15 @@ class AgentManager {
     this.guiBridge.cancelAll();
   }
 
-  respondConfirm(confirmId, approved, actionHash) {
+  respondConfirm(confirmId, approved, actionHash, feedback) {
     const entry = this.confirms.get(String(confirmId || ''));
     if (!entry) return { ok: false, error: '确认请求不存在或已过期' };
     this.confirms.delete(String(confirmId));
+    const note = typeof feedback === 'string' ? feedback.trim().slice(0, 2000) : '';
     entry.resolve({
       approved: Boolean(approved),
       actionHash: typeof actionHash === 'string' ? actionHash : entry.actionHash,
+      ...(note ? { feedback: note } : {}),
     });
     return { ok: true };
   }

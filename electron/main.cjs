@@ -495,7 +495,7 @@ function registerIpc() {
   register('agent:start', (_event, options) => agentManager.start(options || {}));
   register('agent:cancel', (_event, sessionId) => agentManager.cancel(sessionId));
   register('agent:status', (_event, sessionId) => agentManager.status(sessionId));
-  register('agent:confirm-respond', (_event, confirmId, approved, actionHash) => agentManager.respondConfirm(confirmId, approved, actionHash));
+  register('agent:confirm-respond', (_event, confirmId, approved, actionHash, feedback) => agentManager.respondConfirm(confirmId, approved, actionHash, feedback));
   register('agent:ui-respond', (_event, requestId, result) => agentManager.respondUi(requestId, result));
   register('agent:audit', (_event, limit) => agentManager.auditLog(limit));
   register('rdp:agent-command', (_event, rdpId, args) => agentManager.rdpAgentCommand(rdpId, args));

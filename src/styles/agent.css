@@ -859,3 +859,125 @@
     width: 360px;
   }
 }
+
+/* Plan mode, todo list, permission rules and context compaction */
+.agent-mode-chip.mode-plan {
+  color: #c4b5fd;
+  border-color: rgba(167, 139, 250, 0.32);
+  background: rgba(139, 92, 246, 0.12);
+}
+
+[data-theme='light'] .agent-mode-chip.mode-plan {
+  color: #6d28d9;
+}
+
+.agent-plan-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  color: var(--text-3);
+  font-size: 10.5px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.agent-plan-toggle:hover:not(:disabled) {
+  color: var(--text-1);
+  border-color: var(--accent-border);
+}
+
+.agent-plan-toggle.on {
+  color: #c4b5fd;
+  border-color: rgba(167, 139, 250, 0.4);
+  background: rgba(139, 92, 246, 0.14);
+}
+
+[data-theme='light'] .agent-plan-toggle.on {
+  color: #6d28d9;
+}
+
+.agent-plan-toggle:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.agent-todos {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.agent-todo {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+.agent-todo svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--text-3);
+}
+
+.agent-todo.todo-in_progress {
+  color: var(--text-1);
+  border-color: var(--accent-border);
+}
+
+.agent-todo.todo-in_progress svg {
+  color: var(--accent-solid, #8b7bff);
+}
+
+.agent-todo.todo-done {
+  color: var(--text-3);
+}
+
+.agent-todo.todo-done svg {
+  color: #34d399;
+}
+
+.agent-todo.todo-done span {
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--text-3) 55%, transparent);
+}
+
+.agent-rules-textarea {
+  width: 100%;
+  min-height: 96px;
+  resize: vertical;
+  font-family: var(--font-mono, monospace);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.agent-plan-review {
+  max-height: 260px;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text-1);
+  white-space: pre-wrap;
+}
+
+.agent-confirm-feedback {
+  width: 100%;
+  resize: vertical;
+  font-size: 12px;
+  line-height: 1.55;
+}

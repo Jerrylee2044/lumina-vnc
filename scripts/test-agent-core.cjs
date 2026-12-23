@@ -763,6 +763,229 @@ async function main() {
       );
     }
 
+    /* ---------------- permission rules and plan-mode guard ---------------- */
+    {
+      const { parsePermissionRules, evaluatePermissionRules, isPlanModeAllowed } = require('../electron/agent/policy.cjs');
+      const parsed = parsePermissionRules('# 注释\nallow ssh_exec(git *)\nask gui_type(*)\ndeny sftp_write(*/etc/*)\ninvalid line\nallow *');
+      check(
+        'permission rules parser reads allow/ask/deny lines, ignores comments and rejects malformed lines',
+        parsed.length === 4 && parsed[0].decision === 'allow' && parsed[0].tool === 'ssh_exec' && parsed[0].argPattern === 'git *' && parsed[1].decision === 'ask' && parsed[2].decision === 'deny' && parsed[3].pattern === '*',
+        JSON.stringify(parsed.map((r) => r.pattern))
+      );
+
+      const denyByRule = evaluatePolicy('sftp_write', { path: '/etc/hosts', content: 'hello' }, { safetyMode: 'full', permissionRules: 'deny sftp_write(*/etc/*)' });
+      const allowBeatsAlways = evaluatePolicy('ssh_exec', { command: 'touch /tmp/rule-allow' }, { safetyMode: 'always', permissionRules: 'allow ssh_exec(touch *)' });
+      const noRuleAlways = evaluatePolicy('ssh_exec', { command: 'touch /tmp/rule-allow' }, { safetyMode: 'always' });
+      const askForcesFull = evaluatePolicy('gui_type', { text: 'hello' }, { safetyMode: 'full', permissionRules: 'ask gui_type(*)' });
+      const denyBeatsAllow = evaluatePolicy('ssh_exec', { command: 'touch /tmp/rule-deny' }, { safetyMode: 'full', permissionRules: 'allow ssh_exec(touch *)\ndeny ssh_exec(touch *)' });
+      const allowCannotBypassHighRisk = evaluatePolicy('ssh_exec', { command: 'rm -rf /tmp/important' }, { safetyMode: 'full', permissionRules: 'allow ssh_exec(*)' });
+      const wildcardTool = evaluatePolicy('sftp_read', { path: '/tmp/demo.txt' }, { safetyMode: 'full', permissionRules: 'deny sftp_*' });
+      const chordRule = evaluatePermissionRules('ask gui_chord(Control+Alt+*)', 'gui_chord', { keys: ['Control', 'Alt', 'Delete'] });
+      check(
+        'permission rules enforce deny > ask > allow, override safety modes and never bypass high-risk blocking',
+        denyByRule.blocked && !denyByRule.allowed && denyByRule.reason.includes('权限规则') &&
+          allowBeatsAlways.allowed && !allowBeatsAlways.requiresConfirm && noRuleAlways.requiresConfirm &&
+          askForcesFull.allowed && askForcesFull.requiresConfirm &&
+          denyBeatsAllow.blocked && !denyBeatsAllow.allowed &&
+          allowCannotBypassHighRisk.blocked && allowCannotBypassHighRisk.reason.includes('禁止递归删除') &&
+          wildcardTool.blocked && chordRule && chordRule.decision === 'ask',
+        JSON.stringify({ deny: denyByRule.blocked, allow: allowBeatsAlways.requiresConfirm, ask: askForcesFull.requiresConfirm, high: allowCannotBypassHighRisk.blocked })
+      );
+
+      check(
+        'plan mode allows only read-only observations while blocking state-changing tools and mutating commands',
+        isPlanModeAllowed('ssh_exec', { command: 'ls -la /tmp' }) &&
+          isPlanModeAllowed('ssh_exec', { command: 'ls -la /tmp; cat /tmp/a.txt' }) &&
+          isPlanModeAllowed('ssh_system_status', {}) &&
+          isPlanModeAllowed('sftp_read', { path: '/tmp/a.txt' }) &&
+          isPlanModeAllowed('gui_screenshot', {}) &&
+          isPlanModeAllowed('todo_write', { items: [] }) &&
+          isPlanModeAllowed('exit_plan_mode', { plan: 'x' }) &&
+          !isPlanModeAllowed('ssh_exec', { command: 'touch /tmp/a' }) &&
+          !isPlanModeAllowed('ssh_exec', { command: 'rm -rf /tmp/a' }) &&
+          !isPlanModeAllowed('sftp_write', { path: '/tmp/a', content: 'x' }) &&
+          !isPlanModeAllowed('gui_click', { x: 1, y: 2 }) &&
+          !isPlanModeAllowed('open_remote_directory', { path: '/tmp' }),
+        'plan-mode matrix'
+      );
+    }
+
+    /* ---------------- runtime: plan mode, todo list and plan approval ---------------- */
+    {
+      const confirmCalls = [];
+      const planRun = makeRuntime({
+        script: [
+          { toolCalls: [{ name: 'ssh_exec', args: { command: 'ls -la' } }] },
+          { toolCalls: [{ name: 'ssh_exec', args: { command: 'touch /tmp/plan-test' } }] },
+          { toolCalls: [{ name: 'todo_write', args: { items: [{ content: '检查目录', status: 'done' }, { content: '创建文件', status: 'in_progress' }, { content: '验证结果' }] } }] },
+          { toolCalls: [{ name: 'exit_plan_mode', args: { plan: '1. 在 /tmp 创建 plan-test\n2. 验证文件存在', summary: '创建测试文件' } }] },
+          { toolCalls: [{ name: 'ssh_exec', args: { command: 'touch /tmp/plan-test' } }] },
+          { content: '计划已执行完成。', toolCalls: [] },
+        ],
+        handlers: {
+          ssh_exec: () => ({ success: true, exitCode: 0, stdout: 'ok', stderr: '' }),
+          todo_write: () => {
+            throw new Error('todo_write 应由运行时处理');
+          },
+        },
+        confirm: async (payload) => {
+          confirmCalls.push(payload);
+          return { approved: true, actionHash: payload.actionHash };
+        },
+        settings: { safetyMode: 'full', planMode: true },
+      });
+      const res = await planRun.runtime.run('创建测试文件');
+      const touchCalls = planRun.calls.filter((c) => c.name === 'ssh_exec' && c.args.command === 'touch /tmp/plan-test');
+      const planStep = planRun.events.find((e) => e.type === 'step' && e.tool === 'ssh_exec' && e.status === 'blocked');
+      const todoEvent = planRun.events.find((e) => e.type === 'todo');
+      const planModeEvents = planRun.events.filter((e) => e.type === 'plan_mode');
+      const toolCallsSeen = planRun.calls.filter((c) => c.name === 'todo_write' || c.name === 'exit_plan_mode');
+      check(
+        'plan mode blocks state-changing commands until exit_plan_mode is approved, handles todo_write locally and executes afterwards',
+        res.status === 'done' &&
+          touchCalls.length === 1 &&
+          planStep && String(planStep.error || '').includes('计划模式') &&
+          todoEvent && todoEvent.items.length === 3 && todoEvent.items[1].status === 'in_progress' && todoEvent.items[2].status === 'pending' &&
+          toolCallsSeen.length === 0 &&
+          confirmCalls.length === 1 && confirmCalls[0].tool === 'exit_plan_mode' && confirmCalls[0].planReview === true && confirmCalls[0].args.plan.includes('plan-test') &&
+          planModeEvents.some((e) => e.active === true) && planModeEvents.some((e) => e.active === false),
+        JSON.stringify({ status: res.status, touchCalls: touchCalls.length, todo: todoEvent && todoEvent.items.length, confirm: confirmCalls.length })
+      );
+
+      const rejectConfirmCalls = [];
+      const rejectRun = makeRuntime({
+        script: [
+          { toolCalls: [{ name: 'exit_plan_mode', args: { plan: '初版计划：直接修改' } }] },
+          { toolCalls: [{ name: 'exit_plan_mode', args: { plan: '修订计划：先备份到 /tmp 再修改' } }] },
+          { content: '已按修订计划完成。', toolCalls: [] },
+        ],
+        confirm: async (payload) => {
+          rejectConfirmCalls.push(payload);
+          if (rejectConfirmCalls.length === 1) return { approved: false, feedback: '先备份再修改', actionHash: payload.actionHash };
+          return { approved: true, actionHash: payload.actionHash };
+        },
+        settings: { safetyMode: 'full', planMode: true },
+      });
+      const resReject = await rejectRun.runtime.run('修改配置');
+      const secondCallMessages = (rejectRun.modelCalls[1] && rejectRun.modelCalls[1].messages) || [];
+      const feedbackSeen = secondCallMessages.some((m) => m.role === 'tool' && typeof m.content === 'string' && m.content.includes('先备份再修改'));
+      check(
+        'rejected plan with feedback keeps plan mode active and lets the model revise and resubmit',
+        resReject.status === 'done' && rejectConfirmCalls.length === 2 && feedbackSeen && rejectConfirmCalls[1].args.plan.includes('修订计划'),
+        JSON.stringify({ status: resReject.status, confirms: rejectConfirmCalls.length, feedbackSeen })
+      );
+    }
+
+    /* ---------------- runtime: LLM context compaction ---------------- */
+    {
+      const { AgentRuntime } = require('../electron/agent/runtime.cjs');
+      const runCompaction = async ({ failSummary = false } = {}) => {
+        let stepIndex = 0;
+        let summaryRequests = 0;
+        const modelCalls = [];
+        const model = {
+          async chat(messages, tools) {
+            modelCalls.push({ messages: JSON.parse(JSON.stringify(messages)), toolsCount: Array.isArray(tools) ? tools.length : -1 });
+            if (!tools || tools.length === 0) {
+              summaryRequests += 1;
+              if (failSummary) {
+                const err = new Error('summary model unavailable');
+                throw err;
+              }
+              return { content: `【SUMMARY-${summaryRequests}】已执行 ${stepIndex} 步，继续完成剩余步骤。`, toolCalls: [], usage: { total_tokens: 50 } };
+            }
+            stepIndex += 1;
+            if (stepIndex > 10) return { content: '任务完成', toolCalls: [], usage: { total_tokens: 10 } };
+            const args = { command: `echo step-${stepIndex}-${'x'.repeat(40)}` };
+            return {
+              content: '',
+              toolCalls: [{ id: `call_${stepIndex}`, name: 'ssh_exec', argumentsRaw: JSON.stringify(args), args }],
+              usage: { total_tokens: 10 },
+            };
+          },
+        };
+        const events = [];
+        const audits = [];
+        const tools = {
+          async execute() {
+            return { success: true, exitCode: 0, stdout: 'y'.repeat(1200), stderr: '' };
+          },
+        };
+        const runtime = new AgentRuntime({
+          taskId: 'task-compact',
+          modelClient: model,
+          tools,
+          audit: { append: (entry) => audits.push(entry) },
+          emit: (e) => events.push(e),
+          confirm: async () => ({ approved: true }),
+          settings: {
+            maxSteps: 14,
+            safetyMode: 'full',
+            autoCompact: true,
+            compactTriggerChars: 1600,
+            compactKeepRecent: 4,
+            stepTimeoutSec: 60,
+            taskTimeoutSec: 300,
+            modelTimeoutSec: 90,
+          },
+          session: { id: 'sess-compact', protocol: 'ssh' },
+          secrets: [],
+          autoVerify: false,
+          verifyDelayMs: 0,
+        });
+        const res = await runtime.run('执行多步命令');
+        return { res, modelCalls, events, audits, summaryRequests };
+      };
+
+      const ok = await runCompaction();
+      const summaryEvent = ok.events.find((e) => e.type === 'compaction');
+      const summaryAudit = ok.audits.find((e) => e.type === 'context_compaction');
+      const summaryInjected = ok.modelCalls.some(
+        (call) =>
+          call.toolsCount > 0 &&
+          call.messages.some((m) => m.role === 'user' && typeof m.content === 'string' && m.content.includes('[上下文压缩摘要]') && m.content.includes('SUMMARY-'))
+      );
+      const validPairing = (messages) => {
+        for (let i = 0; i < messages.length; i += 1) {
+          const m = messages[i];
+          if (m.role === 'tool') {
+            let j = i - 1;
+            while (j >= 0 && messages[j].role === 'tool') j -= 1;
+            if (j < 0 || messages[j].role !== 'assistant' || !Array.isArray(messages[j].tool_calls)) return false;
+            if (!messages[j].tool_calls.some((tc) => tc.id === m.tool_call_id)) return false;
+          }
+        }
+        // verify every assistant tool_calls set is fully answered
+        for (let i = 0; i < messages.length; i += 1) {
+          const m = messages[i];
+          if (m.role === 'assistant' && Array.isArray(m.tool_calls) && m.tool_calls.length) {
+            const ids = new Set(m.tool_calls.map((tc) => tc.id));
+            let pos = i + 1;
+            while (pos < messages.length && messages[pos].role === 'tool') {
+              ids.delete(messages[pos].tool_call_id);
+              pos += 1;
+            }
+            if (ids.size > 0) return false;
+          }
+        }
+        return true;
+      };
+      const pairingOk = ok.modelCalls.every((call) => validPairing(call.messages));
+      check(
+        'LLM context compaction summarizes older history, keeps recent tool pairs and logs/audits the compaction',
+        ok.res.status === 'done' && ok.summaryRequests >= 1 && summaryEvent && summaryEvent.beforeChars > summaryEvent.afterChars && summaryAudit && summaryInjected && pairingOk && ok.res.steps === 11,
+        JSON.stringify({ status: ok.res.status, summaries: ok.summaryRequests, steps: ok.res.steps, event: summaryEvent && { before: summaryEvent.beforeChars, after: summaryEvent.afterChars }, pairingOk })
+      );
+
+      const failed = await runCompaction({ failSummary: true });
+      const fallbackLogged = failed.events.some((e) => e.type === 'log' && e.level === 'warn' && String(e.message).includes('上下文压缩失败'));
+      check(
+        'failed compaction falls back to deterministic trimming and does not abort the task',
+        failed.res.status === 'done' && failed.summaryRequests >= 1 && fallbackLogged && !failed.audits.some((e) => e.type === 'context_compaction'),
+        JSON.stringify({ status: failed.res.status, summaries: failed.summaryRequests, fallbackLogged })
+      );
+    }
+
     /* ---------------- Session Harness: refs, annotated screenshots, OCR, waits ---------------- */
     {
       const snapshotData = {

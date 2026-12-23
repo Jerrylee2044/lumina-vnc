@@ -180,6 +180,9 @@ export interface Settings {
   agentEnableOcr: boolean;
   agentEnableUia: boolean;
   agentVision: boolean;
+  agentPlanMode: boolean;
+  agentAutoCompact: boolean;
+  agentPermissionRules: string;
 }
 
 export interface HistoryEntry {
@@ -489,11 +492,12 @@ export interface LuminaApi {
       task: string;
       termId?: string | null;
       safetyMode?: AgentSafetyMode;
+      planMode?: boolean;
       session?: { name?: string; host?: string; port?: number; width?: number; height?: number };
     }) => Promise<{ ok: boolean; taskId: string }>;
     cancel: (sessionId: string) => Promise<{ canceled: boolean }>;
     status: (sessionId: string) => Promise<{ running: boolean; taskId: string | null }>;
-    respondConfirm: (confirmId: string, approved: boolean, actionHash?: string) => Promise<{ ok: boolean; error?: string }>;
+    respondConfirm: (confirmId: string, approved: boolean, actionHash?: string, feedback?: string) => Promise<{ ok: boolean; error?: string }>;
     respondUi: (requestId: string, result: any) => Promise<{ ok: boolean; error?: string }>;
     audit: (limit?: number) => Promise<any[]>;
     onEvent: (cb: (event: any) => void) => () => void;
@@ -638,4 +642,7 @@ export const DEFAULT_SETTINGS: Settings = {
   agentEnableOcr: true,
   agentEnableUia: true,
   agentVision: true,
+  agentPlanMode: false,
+  agentAutoCompact: true,
+  agentPermissionRules: '',
 };

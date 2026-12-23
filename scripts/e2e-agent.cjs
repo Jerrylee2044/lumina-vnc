@@ -180,7 +180,11 @@ function readBody(req) {
         agentTab.includes('必要时询问') &&
         agentTab.includes('完全自动') &&
         agentTab.includes('启用本地 OCR 与元素定位') &&
-        agentTab.includes('向模型发送截图画面'),
+        agentTab.includes('向模型发送截图画面') &&
+        agentTab.includes('默认启用计划模式') &&
+        agentTab.includes('自动压缩上下文') &&
+        agentTab.includes('权限规则') &&
+        agentTab.includes('保存权限规则'),
       agentTab.replace(/\n+/g, ' | ').slice(0, 180)
     );
 
@@ -188,8 +192,11 @@ function readBody(req) {
     await agentFields.nth(0).fill(`http://127.0.0.1:${mockPort}/v1`);
     await agentFields.nth(1).fill('mock-vision-model');
     await agentFields.nth(2).fill('sk-test-secret-key');
-    await page.locator('.settings-modal .agent-settings-actions .btn-primary').click();
+    await page.locator('.settings-modal .agent-settings-actions .btn-primary').first().click();
     await page.waitForTimeout(400);
+    await page.locator('.settings-modal .agent-rules-textarea').fill('allow ssh_exec(git *)\ndeny ssh_exec(rm -rf*)');
+    await page.locator('.settings-modal .agent-settings-actions .btn', { hasText: '保存权限规则' }).click();
+    await page.waitForTimeout(300);
     await page.screenshot({ path: path.join(art, 'agent-settings.png') });
 
     const storedSettings = JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8'));
@@ -206,6 +213,13 @@ function readBody(req) {
       'renderer settings reports hasAgentApiKey without exposing the secret',
       rendererSettings.hasAgentApiKey === true && !JSON.stringify(rendererSettings).includes('sk-test-secret-key') && rendererSettings.agentSafetyMode === 'always',
       JSON.stringify({ hasAgentApiKey: rendererSettings.hasAgentApiKey, mode: rendererSettings.agentSafetyMode })
+    );
+    check(
+      'custom permission rules and compaction/plan defaults persist through settings',
+      storedSettings.agentPermissionRules === 'allow ssh_exec(git *)\ndeny ssh_exec(rm -rf*)' &&
+        typeof storedSettings.agentAutoCompact === 'boolean' &&
+        typeof storedSettings.agentPlanMode === 'boolean',
+      JSON.stringify({ rules: storedSettings.agentPermissionRules, autoCompact: storedSettings.agentAutoCompact, planMode: storedSettings.agentPlanMode })
     );
     await page.locator('.settings-modal .modal-foot .btn-primary').click();
     await page.waitForTimeout(250);
@@ -228,7 +242,7 @@ function readBody(req) {
     await page.locator('.session-workspace.active .icon-btn[data-tooltip="会话 Agent"]').click();
     await page.waitForSelector('.agent-panel', { timeout: 3000 });
     const panelHead = (await page.locator('.agent-panel').innerText()).replace(/\n+/g, ' | ');
-    check('Agent panel opens inside the session workspace with mode indicator', panelHead.includes('会话 Agent') && panelHead.includes('始终询问') && panelHead.includes('开始任务'), panelHead.slice(0, 160));
+    check('Agent panel opens inside the session workspace with mode indicator', panelHead.includes('会话 Agent') && panelHead.includes('始终询问') && panelHead.includes('开始任务') && panelHead.includes('计划模式'), panelHead.slice(0, 160));
 
     const taskText = '点击画面中央并验证（忽略 token=sk-task-secret-123）';
     await page.locator('.agent-panel .agent-task-input').fill(taskText);

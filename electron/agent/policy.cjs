@@ -63,6 +63,8 @@ const SAFE_AUTO_TOOLS = new Set([
   'ssh_list_processes',
   'sftp_list',
   'open_remote_directory',
+  'exit_plan_mode',
+  'todo_write',
 ]);
 
 const TOOL_RISK = {
@@ -72,6 +74,8 @@ const TOOL_RISK = {
   observe_terminal: 'read',
   sftp_list: 'read',
   open_remote_directory: 'low',
+  exit_plan_mode: 'read',
+  todo_write: 'read',
   sftp_read: 'read',
   sftp_write: 'medium',
   sftp_upload: 'medium',
@@ -259,6 +263,142 @@ function resolveLocalPath(input, roots) {
   return { ok: true, path: resolved };
 }
 
+function globToRegExp(pattern) {
+  const escaped = String(pattern || '').replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`^${escaped.replace(/\*/g, '[\\s\\S]*').replace(/\?/g, '[\\s\\S]')}$`);
+}
+
+function parsePermissionPattern(pattern) {
+  const trimmed = String(pattern || '').trim();
+  if (!trimmed) return null;
+  const openIdx = trimmed.indexOf('(');
+  if (openIdx === -1) return { tool: trimmed, argPattern: '' };
+  if (!trimmed.endsWith(')')) return null;
+  const tool = trimmed.slice(0, openIdx).trim();
+  const argPattern = trimmed.slice(openIdx + 1, -1);
+  if (!tool) return null;
+  return { tool, argPattern };
+}
+
+function parsePermissionRules(input) {
+  const entries = [];
+  if (Array.isArray(input)) {
+    for (const item of input) {
+      if (typeof item === 'string') {
+        const trimmed = item.trim();
+        if (!trimmed || trimmed.startsWith('#')) continue;
+        const m = trimmed.match(/^(allow|ask|deny)\s+(.+)$/i);
+        if (m) entries.push({ decision: m[1].toLowerCase(), pattern: m[2].trim() });
+      } else if (item && typeof item === 'object') {
+        entries.push({ decision: String(item.decision || '').toLowerCase(), pattern: String(item.pattern || '').trim() });
+      }
+    }
+  } else {
+    for (const rawLine of String(input || '').split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      const m = line.match(/^(allow|ask|deny)\s+(.+)$/i);
+      if (m) entries.push({ decision: m[1].toLowerCase(), pattern: m[2].trim() });
+    }
+  }
+  const rules = [];
+  for (const entry of entries) {
+    if (!['allow', 'ask', 'deny'].includes(entry.decision)) continue;
+    const parsed = parsePermissionPattern(entry.pattern);
+    if (!parsed) continue;
+    rules.push({
+      decision: entry.decision,
+      pattern: parsed.argPattern ? `${parsed.tool}(${parsed.argPattern})` : parsed.tool,
+      tool: parsed.tool,
+      argPattern: parsed.argPattern,
+    });
+    if (rules.length >= 200) break;
+  }
+  return rules;
+}
+
+function permissionRuleSubjects(name, args) {
+  const a = args && typeof args === 'object' ? args : {};
+  switch (name) {
+    case 'ssh_exec':
+      return [String(a.command || '')];
+    case 'sftp_list':
+    case 'sftp_read':
+    case 'sftp_write':
+    case 'sftp_download':
+      return [String(a.path || a.remotePath || ''), String(a.localPath || '')].filter(Boolean);
+    case 'sftp_upload':
+      return [String(a.remotePath || ''), String(a.localPath || '')].filter(Boolean);
+    case 'open_remote_directory':
+      return [String(a.path || '')];
+    case 'gui_type':
+    case 'gui_clipboard_set':
+    case 'ui_fill':
+    case 'locate_text':
+      return [String(a.text || '')];
+    case 'gui_key':
+      return [String(a.key || '')];
+    case 'gui_chord':
+      return [Array.isArray(a.keys) ? a.keys.join('+') : ''];
+    case 'ui_click':
+    case 'ui_toggle':
+    case 'ui_select':
+    case 'ui_expand':
+      return [String(a.ref || '')];
+    case 'ui_focus_window':
+      return [String(a.selector || a.title || '')];
+    default:
+      return [JSON.stringify(a)];
+  }
+}
+
+function matchPermissionRule(rule, name, args) {
+  if (!rule) return false;
+  if (rule.tool !== '*' && !globToRegExp(rule.tool).test(String(name || ''))) return false;
+  if (!rule.argPattern) return true;
+  const re = globToRegExp(rule.argPattern);
+  return permissionRuleSubjects(name, args).some((subject) => re.test(String(subject || '')));
+}
+
+function evaluatePermissionRules(rulesInput, name, args) {
+  const rules = parsePermissionRules(rulesInput);
+  if (!rules.length) return null;
+  for (const decision of ['deny', 'ask', 'allow']) {
+    for (const rule of rules) {
+      if (rule.decision === decision && matchPermissionRule(rule, name, args)) {
+        return { decision, rule };
+      }
+    }
+  }
+  return null;
+}
+
+const PLAN_MODE_READ_TOOLS = new Set([
+  'ssh_system_status',
+  'ssh_list_processes',
+  'observe_terminal',
+  'sftp_list',
+  'sftp_read',
+  'gui_screenshot',
+  'gui_inspect',
+  'locate_text',
+  'ui_snapshot',
+  'ui_windows',
+  'ui_wait',
+  'gui_clipboard_get',
+  'todo_write',
+  'exit_plan_mode',
+]);
+
+function isPlanModeAllowed(name, args) {
+  if (PLAN_MODE_READ_TOOLS.has(name)) return true;
+  if (name === 'ssh_exec') {
+    const analyzed = analyzeShellCommand(args && args.command);
+    return analyzed.risk === 'read' && !analyzed.blocked;
+  }
+  return false;
+}
+
 function analyzeShellCommand(command) {
   const text = String(command || '').trim();
   if (!text) return { risk: 'medium', reason: '空命令' };
@@ -284,6 +424,10 @@ function summarizeAction(name, args) {
       return `列出远程目录：${a.path || '~'}`;
     case 'open_remote_directory':
       return `在远程桌面打开目录：${a.path || ''}`;
+    case 'exit_plan_mode':
+      return `提交执行计划（${truncateSummary(redactString(String(a.plan || '')))}）`;
+    case 'todo_write':
+      return `更新任务清单（${Array.isArray(a.items) ? a.items.length : 0} 项）`;
     case 'sftp_read':
       return `读取远程文件：${a.path || ''}`;
     case 'sftp_write':
@@ -436,10 +580,20 @@ function evaluatePolicy(name, rawArgs, context = {}) {
     }
   }
 
+  const ruleMatch = evaluatePermissionRules(context.permissionRules, name, args);
   let requiresConfirm = false;
   let allowed = true;
   if (blocked) {
     allowed = false;
+    requiresConfirm = false;
+  } else if (ruleMatch && ruleMatch.decision === 'deny') {
+    blocked = true;
+    allowed = false;
+    requiresConfirm = false;
+    reason = `权限规则拒绝（${ruleMatch.rule.pattern}）`;
+  } else if (ruleMatch && ruleMatch.decision === 'ask') {
+    requiresConfirm = true;
+  } else if (ruleMatch && ruleMatch.decision === 'allow') {
     requiresConfirm = false;
   } else if (mode === 'always') {
     // 始终询问：只读观察自动执行，任何会改变远程状态的动作都需要确认。
@@ -464,6 +618,7 @@ function evaluatePolicy(name, rawArgs, context = {}) {
     summary: summarizeAction(name, redactedArgs),
     args: redactedArgs,
     actionHash: hashAction(name, args),
+    rule: ruleMatch ? { decision: ruleMatch.decision, pattern: ruleMatch.rule.pattern } : null,
   };
 }
 
@@ -501,4 +656,9 @@ module.exports = {
   resolveLocalPath,
   normalizeRemotePath,
   defaultLocalRoots,
+  parsePermissionRules,
+  permissionRuleSubjects,
+  matchPermissionRule,
+  evaluatePermissionRules,
+  isPlanModeAllowed,
 };

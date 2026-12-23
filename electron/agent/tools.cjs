@@ -106,6 +106,40 @@ const TOOL_DEFINITIONS = [
     },
   },
   {
+    name: 'todo_write',
+    description: '更新当前任务的步骤清单（仅本地记录，不会修改远程状态）。适合多步骤任务：先列出计划步骤，执行中及时把进行中/已完成项更新，便于用户了解进度；单步简单任务无需调用。',
+    parameters: {
+      type: 'object',
+      properties: {
+        items: {
+          type: 'array',
+          description: '任务清单条目，建议 2–12 项，按执行顺序排列',
+          items: {
+            type: 'object',
+            properties: {
+              content: { type: 'string', description: '步骤描述' },
+              status: { type: 'string', enum: ['pending', 'in_progress', 'done'], description: '状态，默认 pending' },
+            },
+            required: ['content'],
+          },
+        },
+      },
+      required: ['items'],
+    },
+  },
+  {
+    name: 'exit_plan_mode',
+    description: '在计划模式（Plan Mode）下提交执行计划供用户审批：计划经用户批准后才会退出计划模式并允许执行修改；若被拒绝或附带回馈，请根据反馈修改计划后重新提交。仅在计划模式下可用。',
+    parameters: {
+      type: 'object',
+      properties: {
+        plan: { type: 'string', description: '完整的执行计划：目标、将执行的步骤/命令、涉及的路径、风险与预期验证方式' },
+        summary: { type: 'string', description: '一句话概述计划' },
+      },
+      required: ['plan'],
+    },
+  },
+  {
     name: 'gui_screenshot',
     description: '截取当前远程桌面画面并返回压缩后的截图（含 remoteWidth/remoteHeight/imageWidth/imageHeight）。点击/移动坐标使用最近截图的图像像素坐标。',
     parameters: {
@@ -444,6 +478,10 @@ class ToolRouter {
           }
           return normalizeResult(name, res);
         }
+        case 'todo_write':
+          return normalizeResult(name, { success: false, error: 'todo_write 仅由 Agent 运行时处理' });
+        case 'exit_plan_mode':
+          return normalizeResult(name, { success: false, error: 'exit_plan_mode 仅由 Agent 运行时处理' });
         case 'open_remote_directory': {
           const targetPath = String(a.path || '').trim();
           if (!targetPath) return normalizeResult(name, { success: false, error: '缺少要打开的目录路径' });

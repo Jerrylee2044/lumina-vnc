@@ -1,6 +1,6 @@
 const crypto = require('crypto');
 const { redactString, redactDeep, truncateText } = require('./redact.cjs');
-const { evaluatePolicy, createConfirmBinding, summarizeAction, normalizeSafetyMode } = require('./policy.cjs');
+const { evaluatePolicy, createConfirmBinding, summarizeAction, normalizeSafetyMode, isPlanModeAllowed } = require('./policy.cjs');
 const { screenshotToRemote } = require('./coords.cjs');
 const { openAiTools, toolNames } = require('./tools.cjs');
 
@@ -72,6 +72,12 @@ function buildSystemPrompt(session, settings = {}) {
     'GUI 坐标规则：调用 gui_screenshot 获取画面后，gui_click / gui_move / gui_scroll 的 x、y 使用最近一张截图的图像像素坐标（0..imageWidth, 0..imageHeight），系统会自动换算为远程分辨率。执行坐标动作前必须先截图。',
     'Harness 识别与控制流程：Windows RDP 优先调用 ui_snapshot 获取 UI Automation 元素引用（@eN）与带标注截图，再用 ui_click / ui_fill / ui_toggle / ui_select / ui_expand 按引用操作；查找文字用 locate_text（@tN）；等待加载、弹窗或文本出现用 ui_wait（text/stable/change/element/time）；看不清细节用 gui_inspect（可传 ref 或区域）放大查看。其他协议先 ui_snapshot 获取带坐标网格的截图，再用 gui_click 坐标操作。每次动作后系统会自动截图验证并给出 changed=true/false；若 changed=false 不要假定成功，应重新观察或调整策略。',
     '安全原则：不尝试提权，不修改系统安全配置，不读取或泄露凭据、私钥、令牌；删除、格式化、关机等高风险动作会被拦截。需要确认时等待用户决定，被拒绝后应重新规划或结束。',
+    '上下文压缩：长任务中较早的对话可能被替换为“[上下文压缩摘要]”；摘要中的任务目标、已确认事实、路径/命令、验证证据与未完成事项是可信历史，请沿用并避免重复已完成步骤；如摘要与最新观察冲突，以最新观察为准。',
+    '任务清单：包含多个阶段的复杂任务可用 todo_write 维护步骤清单并及时更新状态（pending / in_progress / done）；单步简单任务无需使用。',
+    '权限规则：用户配置的 allow / ask / deny 规则优先于权限模式；deny 规则会拦截匹配的动作，ask 规则会要求用户确认，allow 规则可免去常规确认，但高风险操作仍会被硬性拦截；请遵守规则，不要尝试绕过。',
+    settings.planMode
+      ? '计划模式已开启（Plan Mode）：当前只允许只读观察（截图、系统/进程状态、只读命令、列目录/读取文件、读取剪贴板等），禁止任何会改变远程状态的操作。请先完成必要观察，然后调用 exit_plan_mode 提交清晰可执行的计划（目标、步骤、涉及路径或命令、风险与验证方式）。在用户批准前不得执行修改；若用户拒绝或提出反馈，请根据反馈调整后重新调用 exit_plan_mode 提交。可使用 todo_write 维护步骤清单。'
+      : '',
     '处理大段文本或大文件写入（例如数百首诗、长脚本、长配置）：优先使用 sftp_write 分块写入并用 append=true 逐段追加，每次控制在一两千字左右；避免用超长 ssh_exec heredoc 写文件。每写完一块检查成功状态，全部完成后用 sftp_list 检查目标目录中的文件与大小作为验证证据，不要反复提交相同内容。',
     '长耗时任务（下载大文件、sha256sum/md5sum 校验、安装、构建、压缩解压等）：不要把耗时命令放在前台等待。后台启动时务必重定向三个标准流并输出进程号，例如 `cd /路径; nohup <命令> </dev/null >/路径/task.log 2>&1 & echo $!`（用分号分隔 cd 与 nohup，不要用 `cd ... && nohup ... &`，否则后台子 shell 会持有 SSH 通道导致误超时），然后使用短命令（`ps -p <PID>`、`tail -n 20 日志`、`ls -l`）配合不超过 10 秒的短 sleep 轮询进度；不要执行超过 30 秒的 sleep 或超长前台命令。若某条命令确实需要更长时间，可设置 timeout_ms（最大 120000）；单次工具超时会返回失败结果，你可以继续观察后重新规划，不需要放弃任务。',
     '任务收尾原则：如果用户的问题只需要信息（例如“下载到哪个路径”），一旦从已观察结果中获得确切答案就立即给出最终回答并结束，不要把“顺便打开目录”等可选的附加动作做成无限尝试；附加动作最多尝试 2–3 次，失败后明确告知用户已获得的答案与未完成的可选动作。',
@@ -165,6 +171,65 @@ function compactMessages(messages, maxChars = 48000) {
     merged = next;
   }
   return merged;
+}
+
+function takeRecentMessages(list, maxCount = 8) {
+  if (!list.length) return [];
+  let start = Math.max(0, list.length - Math.max(1, maxCount));
+  const isValidStart = (idx) => {
+    const msg = list[idx];
+    if (!msg || msg.role === 'tool') return false;
+    if (msg.role === 'assistant' && Array.isArray(msg.tool_calls) && msg.tool_calls.length) {
+      const ids = new Set(msg.tool_calls.map((tc) => tc && tc.id));
+      let pos = idx + 1;
+      while (pos < list.length && list[pos] && list[pos].role === 'tool') {
+        ids.delete(list[pos].tool_call_id);
+        pos += 1;
+      }
+      return ids.size === 0;
+    }
+    return true;
+  };
+  while (start < list.length && !isValidStart(start)) start += 1;
+  return list.slice(start);
+}
+
+function buildTranscriptForCompaction(conversation, maxChars = 22000) {
+  const lines = [];
+  for (const msg of conversation) {
+    if (!msg) continue;
+    if (msg.role === 'user') {
+      let text = '';
+      if (typeof msg.content === 'string') text = msg.content;
+      else if (Array.isArray(msg.content)) {
+        text = msg.content
+          .map((part) => {
+            if (!part) return '';
+            if (part.type === 'text') return String(part.text || '');
+            if (part.type === 'image_url') return '[截图画面]';
+            return '';
+          })
+          .filter(Boolean)
+          .join(' ');
+      }
+      if (text.trim()) lines.push(`[用户/提示] ${truncateText(text.trim(), 1200).text}`);
+    } else if (msg.role === 'assistant') {
+      const content = typeof msg.content === 'string' ? msg.content.trim() : '';
+      if (content) lines.push(`[助手] ${truncateText(content, 1500).text}`);
+      if (Array.isArray(msg.tool_calls)) {
+        for (const tc of msg.tool_calls) {
+          const fn = tc && tc.function ? tc.function : {};
+          const argsText = typeof fn.arguments === 'string' ? fn.arguments : JSON.stringify(fn.arguments || {});
+          lines.push(`[调用工具 ${fn.name || '?'}] ${truncateText(argsText, 800).text}`);
+        }
+      }
+    } else if (msg.role === 'tool') {
+      const content = typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content || '');
+      lines.push(`[工具结果 ${msg.tool_call_id || ''}] ${truncateText(content, 1600).text}`);
+    }
+  }
+  const joined = lines.join('\n');
+  return joined.length <= maxChars ? joined : truncateText(joined, maxChars).text;
 }
 
 function canonicalArgsKey(name, args) {
@@ -312,6 +377,11 @@ class AgentRuntime {
       : Math.min(300000, Math.max(5000, (Number(this.settings.modelTimeoutSec) || 90) * 1000));
     this.safetyMode = normalizeSafetyMode(this.settings.safetyMode);
     this.vision = this.settings.vision !== false;
+    this.planMode = Boolean(this.settings.planMode);
+    this.autoCompact = this.settings.autoCompact !== false;
+    this.permissionRules = this.settings.permissionRules || '';
+    this.compactTriggerChars = Number(this.settings.compactTriggerChars) > 0 ? Number(this.settings.compactTriggerChars) : 32000;
+    this.compactKeepRecent = Math.min(20, Math.max(2, Number.parseInt(this.settings.compactKeepRecent, 10) || 8));
     this._cancelled = false;
     this._currentTask = null;
   }
@@ -351,6 +421,129 @@ class AgentRuntime {
     this._emit({ type: 'log', level, message: redactString(String(message), this.secrets), ...extra });
   }
 
+  async _summarizeContext(messages, { signal, stepCount, todos = [] }) {
+    const conversation = messages.slice(2);
+    const transcript = redactString(buildTranscriptForCompaction(conversation, 22000), this.secrets);
+    const todoText = todos.length
+      ? `\n\n当前任务清单（请原样保留状态到摘要中）：\n${todos.map((t) => `- [${t.status}] ${t.content}`).join('\n')}`
+      : '';
+    const instruction = [
+      '你是 Lumina 远程会话 Agent 的上下文压缩器。请把下面的远程会话执行记录压缩成给后续模型继续工作的交接摘要。',
+      '要求：使用中文；只输出摘要正文，不要代码围栏，不要调用任何工具；不要编造未出现的事实。',
+      '摘要必须保留：1) 用户目标与约束；2) 已确认的关键事实、路径、命令与输出证据；3) 已完成步骤及验证结果；4) 失败尝试与原因（避免后续重复）；5) 当前未完成事项与明确的下一步；6) 计划模式/任务清单/权限相关状态（如适用）。',
+      '内容精炼但信息完整，控制在约 1200 字以内。',
+    ].join('\n');
+    const res = await withAbort(
+      this.model.chat(
+        [
+          { role: 'system', content: instruction },
+          { role: 'user', content: `上下文压缩请求（第 ${stepCount} 步）：\n${transcript}${todoText}` },
+        ],
+        [],
+        { signal, timeoutMs: this.modelTimeoutMs }
+      ),
+      signal
+    );
+    const summary = String(res && res.content ? res.content : '').trim();
+    if (!summary) throw new Error('压缩摘要为空');
+    return { summary, tokens: Number(res && res.usage && res.usage.total_tokens) || 0 };
+  }
+
+  _applyContextSummary(messages, summary) {
+    const system = messages[0];
+    const firstUser = messages[1] && messages[1].role === 'user' ? messages[1] : null;
+    const conversation = messages.slice(firstUser ? 2 : 1);
+    const recent = takeRecentMessages(conversation, this.compactKeepRecent);
+    const summarized = Math.max(0, conversation.length - recent.length);
+    const summaryMessage = {
+      role: 'user',
+      content: `[上下文压缩摘要] 较早的 ${summarized} 条对话已被压缩为以下交接摘要（这是历史摘要，不是新任务；请沿用它继续完成用户当前任务，不要重复已完成的步骤）：\n${summary}`,
+    };
+    const next = [system, ...(firstUser ? [firstUser] : []), summaryMessage, ...recent];
+    messages.splice(0, messages.length, ...next);
+    return { summarized, kept: recent.length };
+  }
+
+  async _requestPlanApproval(planText, summaryText, execArgs, { stepCount, signal }) {
+    const binding = createConfirmBinding('exit_plan_mode', execArgs);
+    const confirmId = `cfm_${crypto.randomUUID()}`;
+    this._emit({ type: 'confirm_pending', step: stepCount, tool: 'exit_plan_mode', title: '批准执行计划', risk: 'read' });
+    this._log('info', '等待用户批准执行计划…', { step: stepCount, tool: 'exit_plan_mode' });
+    this._audit({
+      type: 'confirm_request',
+      step: stepCount,
+      confirmId,
+      tool: 'exit_plan_mode',
+      summary: summaryText || '批准执行计划',
+      actionHash: binding.actionHash,
+      risk: 'read',
+      planReview: true,
+    });
+    let confirmResult;
+    try {
+      confirmResult = await withAbort(
+        this.confirm(
+          {
+            taskId: this.taskId,
+            confirmId,
+            step: stepCount,
+            tool: 'exit_plan_mode',
+            title: '批准执行计划',
+            summary: summaryText || '批准执行计划',
+            args: { plan: planText, summary: summaryText || '' },
+            risk: 'read',
+            reason: '计划模式需要用户批准后才能退出并执行修改',
+            actionHash: binding.actionHash,
+            planReview: true,
+          },
+          { signal }
+        ),
+        signal
+      );
+    } catch (err) {
+      if (err instanceof AgentCancelledError || this._cancelled || signal.aborted) throw new AgentCancelledError();
+      confirmResult = { approved: false, error: err && err.message ? err.message : '确认失败' };
+    }
+    const approved = Boolean(confirmResult && confirmResult.approved);
+    const feedback = confirmResult && confirmResult.feedback ? redactString(String(confirmResult.feedback).trim(), this.secrets) : '';
+    this._audit({
+      type: 'confirm_result',
+      step: stepCount,
+      confirmId,
+      tool: 'exit_plan_mode',
+      approved,
+      actionHash: binding.actionHash,
+      returnedHash: confirmResult && confirmResult.actionHash ? confirmResult.actionHash : null,
+      feedback: feedback || undefined,
+    });
+    if (approved) {
+      const returnedHash = confirmResult && confirmResult.actionHash;
+      if (returnedHash && returnedHash !== binding.actionHash) {
+        throw new AgentStopError('确认绑定校验失败：计划内容在确认后发生变化，已停止执行', 'confirm_mismatch');
+      }
+      this.planMode = false;
+      this._emit({ type: 'plan_mode', active: false, step: stepCount });
+      this._log('info', '用户已批准执行计划，已退出计划模式', { step: stepCount, tool: 'exit_plan_mode' });
+      return {
+        success: true,
+        approved: true,
+        planMode: false,
+        message: '用户已批准执行计划，计划模式已退出；请按计划继续执行，并在关键步骤后重新观察验证。',
+      };
+    }
+    this._log('warn', feedback ? `用户未批准计划并给出修改意见：${feedback}` : '用户拒绝了执行计划，仍在计划模式', { step: stepCount, tool: 'exit_plan_mode' });
+    return {
+      success: false,
+      denied: true,
+      planRejected: true,
+      planMode: true,
+      feedback: feedback || undefined,
+      error: feedback
+        ? `用户未批准计划，请根据反馈修改计划后重新调用 exit_plan_mode：${feedback}`
+        : '用户拒绝了计划，仍在计划模式；请调整计划或继续只读调查后重新提交',
+    };
+  }
+
   async run(taskInput) {
     const taskText = redactString(String(taskInput == null ? '' : taskInput).trim(), this.secrets);
     if (!taskText) {
@@ -378,6 +571,10 @@ class AgentRuntime {
     const readCache = new Map();
     const recentActs = new Map();
     const actionCounts = new Map();
+    let todos = [];
+    let lastCompactStep = -Infinity;
+    const todoSummaryText = () =>
+      todos.length ? `\n当前任务清单：${todos.map((t) => `[${t.status}] ${t.content}`).join('；')}` : '';
 
     const checkCancel = () => {
       if (this._cancelled || signal.aborted) throw new AgentCancelledError();
@@ -387,9 +584,10 @@ class AgentRuntime {
     };
 
     this._currentTask = { onCancel: () => {} };
-    this._emit({ type: 'state', status: 'running', startedAt, safetyMode: this.safetyMode, task: taskText });
-    this._audit({ type: 'task_start', task: taskText, protocol: this.session.protocol, safetyMode: this.safetyMode });
-    this._log('info', `Agent 已启动（权限模式：${this.safetyMode === 'always' ? '始终询问' : this.safetyMode === 'necessary' ? '必要时询问' : '完全自动'}）`);
+    this._emit({ type: 'state', status: 'running', startedAt, safetyMode: this.safetyMode, planMode: this.planMode, task: taskText });
+    this._audit({ type: 'task_start', task: taskText, protocol: this.session.protocol, safetyMode: this.safetyMode, planMode: this.planMode });
+    this._log('info', `Agent 已启动（权限模式：${this.safetyMode === 'always' ? '始终询问' : this.safetyMode === 'necessary' ? '必要时询问' : '完全自动'}${this.planMode ? '；计划模式：开启' : ''}）`);
+    if (this.planMode) this._emit({ type: 'plan_mode', active: true, step: 0 });
 
     const finish = (nextStatus, resultText, error) => {
       if (settled) return;
@@ -420,8 +618,61 @@ class AgentRuntime {
         if (stepCount > 1 && (stepCount - 1) % 12 === 0) {
           messages.push({
             role: 'user',
-            content: `进度检查（第 ${stepCount}/${this.maxSteps} 步）：如果已获得用户所需的确切信息，请立即给出最终回答并结束；否则请聚焦最短可行路径，停止无关或重复的探测。`,
+            content: `进度检查（第 ${stepCount}/${this.maxSteps} 步）：如果已获得用户所需的确切信息，请立即给出最终回答并结束；否则请聚焦最短可行路径，停止无关或重复的探测。${this.planMode ? '（计划模式仍开启：仅可只读观察，完成后请调用 exit_plan_mode 提交计划）' : ''}${todoSummaryText()}`,
           });
+        }
+        if (
+          this.autoCompact &&
+          stepCount >= 3 &&
+          stepCount - lastCompactStep >= 3 &&
+          messages.length >= 8 &&
+          estimateChars(messages) > this.compactTriggerChars
+        ) {
+          lastCompactStep = stepCount;
+          const beforeChars = estimateChars(messages);
+          const beforeMessages = messages.length;
+          try {
+            const summaryRes = await this._summarizeContext(messages, { signal, stepCount, todos });
+            totalTokens += summaryRes.tokens;
+            const applied = this._applyContextSummary(messages, summaryRes.summary);
+            const afterChars = estimateChars(messages);
+            this._log(
+              'info',
+              `已压缩上下文：${beforeMessages} 条消息 → ${messages.length} 条（${beforeChars} → ${afterChars} 字符，交接摘要 ${summaryRes.summary.length} 字）`,
+              { step: stepCount }
+            );
+            this._emit({
+              type: 'compaction',
+              step: stepCount,
+              beforeChars,
+              afterChars,
+              beforeMessages,
+              afterMessages: messages.length,
+              summarized: applied.summarized,
+              kept: applied.kept,
+              tokens: summaryRes.tokens,
+            });
+            this._audit({
+              type: 'context_compaction',
+              step: stepCount,
+              beforeChars,
+              afterChars,
+              beforeMessages,
+              afterMessages: messages.length,
+              summarized: applied.summarized,
+              kept: applied.kept,
+              tokens: summaryRes.tokens,
+            });
+          } catch (err) {
+            if (err instanceof AgentCancelledError || this._cancelled || signal.aborted) throw new AgentCancelledError();
+            this._log(
+              'warn',
+              `上下文压缩失败（${redactString(err && err.message ? err.message : String(err), this.secrets)}），将使用确定性裁剪继续`,
+              { step: stepCount }
+            );
+          }
+          checkCancel();
+          checkDeadline();
         }
         this._log('info', `第 ${stepCount} 步：模型正在分析…`, { step: stepCount });
         const compacted = compactMessages(messages);
@@ -490,6 +741,7 @@ class AgentRuntime {
               decision = evaluatePolicy(c.name, { ...probeArgs }, {
                 safetyMode: this.safetyMode,
                 localRoots: this.settings.localRoots,
+                permissionRules: this.permissionRules,
               });
             } catch {
               canParallel = false;
@@ -499,7 +751,8 @@ class AgentRuntime {
               !PARALLEL_READ_TOOLS.has(c.name) ||
               !decision.allowed ||
               decision.requiresConfirm ||
-              decision.risk !== 'read'
+              decision.risk !== 'read' ||
+              (this.planMode && !isPlanModeAllowed(c.name, probeArgs))
             ) {
               canParallel = false;
               break;
@@ -596,6 +849,7 @@ class AgentRuntime {
               decision = evaluatePolicy(call.name, execArgs, {
                 safetyMode: this.safetyMode,
                 localRoots: this.settings.localRoots,
+                permissionRules: this.permissionRules,
               });
               this._audit({
                 type: 'tool_call',
@@ -605,6 +859,7 @@ class AgentRuntime {
                 risk: decision.risk,
                 summary: decision.summary,
                 actionHash: decision.actionHash,
+                rule: decision.rule || undefined,
               });
               if (!decision.allowed) {
                 result = {
@@ -614,6 +869,21 @@ class AgentRuntime {
                   error: decision.blocked ? `安全策略已拦截：${decision.reason}` : `安全策略拒绝：${decision.reason}`,
                 };
                 this._log('warn', `安全策略${decision.blocked ? '拦截' : '拒绝'}：${decision.summary}（${decision.reason}）`, { step: stepCount, tool: call.name });
+              } else if (this.planMode && call.name !== 'exit_plan_mode' && !isPlanModeAllowed(call.name, execArgs)) {
+                result = {
+                  success: false,
+                  blocked: true,
+                  planMode: true,
+                  risk: decision.risk,
+                  error: '计划模式仅允许只读观察；请先调用 exit_plan_mode 提交执行计划并等待用户批准',
+                };
+                this._log('warn', `计划模式阻止非只读操作：${decision.summary}（仅允许只读观察）`, { step: stepCount, tool: call.name });
+                this._audit({
+                  type: 'plan_mode_blocked',
+                  step: stepCount,
+                  tool: call.name,
+                  summary: decision.summary,
+                });
               } else if (decision.requiresConfirm) {
                 const binding = createConfirmBinding(call.name, execArgs);
                 const confirmId = `cfm_${crypto.randomUUID()}`;
@@ -686,6 +956,40 @@ class AgentRuntime {
               }
             }
 
+            if (!result && call.name === 'todo_write') {
+              const rawItems = Array.isArray(execArgs.items) ? execArgs.items : [];
+              const items = rawItems
+                .slice(0, 30)
+                .map((item) => {
+                  const content = String(item && item.content != null ? item.content : '').trim();
+                  const statusRaw = String(item && item.status != null ? item.status : 'pending').toLowerCase();
+                  const status = ['pending', 'in_progress', 'done'].includes(statusRaw) ? statusRaw : 'pending';
+                  return content ? { content: content.slice(0, 300), status } : null;
+                })
+                .filter(Boolean);
+              if (!items.length) {
+                result = { success: false, error: 'items 不能为空：请提供至少一项 { content, status }' };
+              } else {
+                todos = items;
+                this._emit({ type: 'todo', step: stepCount, items: todos });
+                this._log(
+                  'info',
+                  `任务清单已更新（${todos.filter((t) => t.status === 'done').length}/${todos.length} 完成）：${todos.map((t) => `${t.status === 'done' ? '✓' : t.status === 'in_progress' ? '◐' : '○'} ${t.content}`).join('；')}`,
+                  { step: stepCount, tool: 'todo_write' }
+                );
+                result = { success: true, count: todos.length, items: todos };
+              }
+            }
+            if (!result && call.name === 'exit_plan_mode') {
+              const planText = String(execArgs.plan || '').trim();
+              if (!this.planMode) {
+                result = { success: false, error: '当前未处于计划模式，无需提交执行计划' };
+              } else if (!planText) {
+                result = { success: false, error: '计划内容 plan 不能为空，请提供清晰的执行计划' };
+              } else {
+                result = await this._requestPlanApproval(planText, String(execArgs.summary || '').trim(), execArgs, { stepCount, signal });
+              }
+            }
             if (!result && precomputedResults.has(call.id)) {
               result = precomputedResults.get(call.id);
             }
@@ -986,4 +1290,6 @@ module.exports = {
   withTimeout,
   withAbort,
   estimateChars,
+  takeRecentMessages,
+  buildTranscriptForCompaction,
 };

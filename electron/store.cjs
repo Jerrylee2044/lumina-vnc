@@ -30,6 +30,9 @@ const DEFAULT_SETTINGS = {
   agentEnableOcr: true,
   agentEnableUia: true,
   agentVision: true,
+  agentPlanMode: false,
+  agentAutoCompact: true,
+  agentPermissionRules: '',
 };
 
 const DEFAULT_SSH = {
@@ -660,6 +663,9 @@ class Store {
       safetyMode: normalizeAgentSafetyMode(raw.agentSafetyMode, DEFAULT_SETTINGS.agentSafetyMode),
       enableOcr: raw.agentEnableOcr,
       vision: raw.agentVision,
+      planMode: Boolean(raw.agentPlanMode),
+      autoCompact: raw.agentAutoCompact !== false,
+      permissionRules: typeof raw.agentPermissionRules === 'string' ? raw.agentPermissionRules : '',
     };
   }
 
@@ -700,6 +706,11 @@ class Store {
         next[key] = clampInt(value, min, max, DEFAULT_SETTINGS[key]);
       } else if (key === 'agentBaseUrl' || key === 'agentModel') {
         next[key] = cleanText(value, key === 'agentBaseUrl' ? 1024 : 200);
+      } else if (key === 'agentPermissionRules') {
+        next[key] = String(value == null ? '' : value)
+          .replace(/\r\n/g, '\n')
+          .replace(/[\u0000-\u0008\u000b-\u001f]/g, '')
+          .slice(0, 8000);
       } else next[key] = value;
     }
     this.settings = next;

@@ -68,6 +68,7 @@ export function SettingsModal({
   const [agentBaseUrl, setAgentBaseUrl] = useState(settings.agentBaseUrl || '');
   const [agentModel, setAgentModel] = useState(settings.agentModel || '');
   const [agentApiKey, setAgentApiKey] = useState('');
+  const [agentPermissionRules, setAgentPermissionRules] = useState(settings.agentPermissionRules || '');
   const [agentSavedHint, setAgentSavedHint] = useState('');
 
   const Switch = ({
@@ -523,6 +524,73 @@ export function SettingsModal({
               </div>
               <p className="settings-note">
                 始终询问：所有会改变远程状态的动作都弹出精确确认，只读观察自动执行；必要时询问：只读与低风险界面操作自动执行，命令执行、文件写入与特殊按键按需确认；完全自动：非高危动作全部自动执行。高危操作（递归删除、格式化/分区、关机重启、修改系统安全配置、读取凭据、路径越界等）在所有模式下都会被风险分类器硬性拦截。连接编辑器中可按连接覆盖此设置。
+              </p>
+
+              <div className="settings-section-title" style={{ marginTop: 20 }}>
+                计划与上下文
+              </div>
+              <div className="settings-switches">
+                <Switch
+                  checked={settings.agentPlanMode}
+                  onChange={(v) => onSave({ agentPlanMode: v })}
+                  title="默认启用计划模式"
+                  desc="启动任务时先以只读方式观察并提交执行计划，经你批准后才会退出计划模式并执行修改；也可在 Agent 面板底部按任务单独切换。"
+                />
+                <Switch
+                  checked={settings.agentAutoCompact}
+                  onChange={(v) => onSave({ agentAutoCompact: v })}
+                  title="自动压缩上下文"
+                  desc="长任务上下文接近上限时，调用当前模型生成交接摘要并替换较早消息，保留最近关键证据与任务目标，避免关键信息被简单截断。"
+                />
+              </div>
+
+              <div className="settings-section-title" style={{ marginTop: 20 }}>
+                权限规则
+              </div>
+              <label className="field">
+                <span className="field-label">自定义 allow / ask / deny 规则（每行一条）</span>
+                <textarea
+                  className="input agent-rules-textarea"
+                  rows={5}
+                  value={agentPermissionRules}
+                  onChange={(e) => {
+                    setAgentPermissionRules(e.target.value);
+                    setAgentSavedHint('');
+                  }}
+                  placeholder={'# 示例：\nallow ssh_exec(git *)\ndeny ssh_exec(rm -rf*)\nask sftp_write(*)'}
+                  spellCheck={false}
+                />
+              </label>
+              <div className="agent-settings-actions">
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => {
+                    onSave({ agentPermissionRules });
+                    setAgentSavedHint('权限规则已保存');
+                    onNotify('Agent 权限规则已保存', 'success');
+                  }}
+                >
+                  保存权限规则
+                </button>
+                {agentPermissionRules.trim().length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => {
+                      setAgentPermissionRules('');
+                      onSave({ agentPermissionRules: '' });
+                      setAgentSavedHint('权限规则已清空');
+                      onNotify('Agent 权限规则已清空', 'info');
+                    }}
+                  >
+                    清空规则
+                  </button>
+                )}
+                {agentSavedHint && <span className="agent-saved-hint">{agentSavedHint}</span>}
+              </div>
+              <p className="settings-note">
+                规则格式：<code>allow|ask|deny 工具名(参数通配符)</code>，例如 <code>allow ssh_exec(git *)</code> 免去 git 命令确认、<code>deny ssh_exec(rm -rf*)</code> 拦截递归删除、<code>ask gui_type(*)</code> 强制确认所有键盘输入；也支持 <code>allow *</code> 或 <code>deny sftp_write(*/etc/*)</code>。优先级为 deny &gt; ask &gt; allow，之后才按权限模式判断；高危操作始终由风险分类器硬性拦截，规则无法放行；计划模式期间仍只允许只读操作。
               </p>
 
               <div className="settings-section-title" style={{ marginTop: 20 }}>

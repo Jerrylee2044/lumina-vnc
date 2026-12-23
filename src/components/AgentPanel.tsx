@@ -6,6 +6,7 @@ import {
   CircleDot,
   Clock,
   Download,
+  ListChecks,
   Loader2,
   MessageSquare,
   Play,
@@ -63,6 +64,7 @@ interface ConfirmRequestView {
   risk: string;
   reason?: string;
   actionHash: string;
+  planReview?: boolean;
 }
 
 const RISK_LABEL: Record<string, string> = {
@@ -123,6 +125,11 @@ export function AgentPanel({
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [confirmReq, setConfirmReq] = useState<ConfirmRequestView | null>(null);
+  const [confirmFeedback, setConfirmFeedback] = useState('');
+  const [planMode, setPlanMode] = useState<boolean>(Boolean(settings.agentPlanMode));
+  const [planActive, setPlanActive] = useState(false);
+  const [planUsed, setPlanUsed] = useState(false);
+  const [todos, setTodos] = useState<{ content: string; status: string }[]>([]);
   const [busySubmit, setBusySubmit] = useState(false);
   const logSeqRef = useRef(0);
   const logBoxRef = useRef<HTMLDivElement | null>(null);
@@ -134,6 +141,14 @@ export function AgentPanel({
     session.agentSafetyMode && session.agentSafetyMode !== 'inherit'
       ? session.agentSafetyMode
       : settings.agentSafetyMode;
+
+  useEffect(() => {
+    if (status !== 'running' && status !== 'starting') {
+      setPlanMode(Boolean(settings.agentPlanMode));
+    }
+  }, [settings.agentPlanMode, status]);
+
+  const running = status === 'running' || status === 'starting';
 
   const pushLog = useCallback((level: string, message: string) => {
     logSeqRef.current += 1;
@@ -172,6 +187,9 @@ export function AgentPanel({
             setSteps([]);
             setLogs([]);
             setConfirmReq(null);
+            setConfirmFeedback('');
+            setTodos([]);
+            if (typeof event.planMode === 'boolean') setPlanActive(event.planMode);
             logSeqRef.current = 0;
           } else if (event.status === 'done' || event.status === 'error' || event.status === 'cancelled') {
             setStatus(event.status);
@@ -180,7 +198,24 @@ export function AgentPanel({
             if (typeof event.durationMs === 'number') setDurationMs(event.durationMs);
             if (typeof event.tokens === 'number') setTokens(event.tokens);
             setConfirmReq(null);
+            setConfirmFeedback('');
+            setPlanActive(false);
           }
+          break;
+        }
+        case 'plan_mode': {
+          setPlanActive(Boolean(event.active));
+          break;
+        }
+        case 'todo': {
+          setTodos(
+            Array.isArray(event.items)
+              ? event.items.map((item: any) => ({
+                  content: String(item && item.content != null ? item.content : ''),
+                  status: String(item && item.status ? item.status : 'pending'),
+                }))
+              : []
+          );
           break;
         }
         case 'plan': {
@@ -238,8 +273,10 @@ export function AgentPanel({
             risk: event.risk || 'medium',
             reason: event.reason || '',
             actionHash: event.actionHash || '',
+            planReview: Boolean(event.planReview || event.tool === 'exit_plan_mode'),
           });
-          pushLog('warn', `等待确认：${event.summary || event.tool}`);
+          setConfirmFeedback('');
+          pushLog('warn', event.tool === 'exit_plan_mode' ? '等待确认：批准执行计划' : `等待确认：${event.summary || event.tool}`);
           break;
         }
         case 'confirm_cancelled': {
@@ -278,6 +315,10 @@ export function AgentPanel({
         setResult('');
         setError('');
         setConfirmReq(null);
+        setConfirmFeedback('');
+        setTodos([]);
+        setPlanActive(planMode);
+        setPlanUsed(planMode);
         setDurationMs(null);
         setTokens(null);
         setStartedAt(Date.now());
@@ -289,6 +330,7 @@ export function AgentPanel({
           protocol: session.protocol,
           task: trimmed,
           termId: termId || undefined,
+          planMode,
           session: {
             name: session.name,
             host: session.isDemo ? 'demo.lumina' : session.host,
@@ -307,7 +349,7 @@ export function AgentPanel({
         setBusySubmit(false);
       }
     },
-    [connected, onNotify, session, termId]
+    [connected, onNotify, planMode, session, termId]
   );
 
   const handleSubmit = (event: FormEvent) => {
@@ -328,10 +370,19 @@ export function AgentPanel({
   const handleConfirm = async (approved: boolean) => {
     const req = confirmReq;
     if (!req) return;
+    const feedback = !approved && req.planReview ? confirmFeedback.trim() : '';
     setConfirmReq(null);
+    setConfirmFeedback('');
     try {
-      await window.lumina.agent.respondConfirm(req.confirmId, approved, req.actionHash);
-      pushLog(approved ? 'info' : 'warn', approved ? `已允许：${req.summary}` : `已拒绝：${req.summary}`);
+      await window.lumina.agent.respondConfirm(req.confirmId, approved, req.actionHash, feedback || undefined);
+      if (req.planReview) {
+        pushLog(
+          approved ? 'info' : 'warn',
+          approved ? '已批准执行计划' : feedback ? `已拒绝计划并反馈：${feedback}` : '已拒绝执行计划'
+        );
+      } else {
+        pushLog(approved ? 'info' : 'warn', approved ? `已允许：${req.summary}` : `已拒绝：${req.summary}`);
+      }
     } catch (err) {
       onNotify(errorMessage(err), 'error');
     }
@@ -354,12 +405,20 @@ export function AgentPanel({
     lines.push(`任务 ID: ${taskId || '—'}`);
     lines.push(`状态: ${STATUS_LABEL[status] || status}`);
     lines.push(`权限模式: ${MODE_LABEL[effectiveMode]}`);
+    lines.push(`计划模式: ${planUsed ? '已启用' : '未启用'}`);
     lines.push(`耗时: ${elapsed}`);
     if (tokens != null) lines.push(`Token: ${tokens}`);
     lines.push('');
     lines.push('## 任务');
     lines.push(redactLogText(lastTask || task || '—'));
     lines.push('');
+    if (todos.length > 0) {
+      lines.push('## 任务清单');
+      for (const item of todos) {
+        lines.push(`- [${item.status === 'done' ? 'x' : item.status === 'in_progress' ? '~' : ' '}] ${redactLogText(item.content)}`);
+      }
+      lines.push('');
+    }
     lines.push('## 步骤计划与执行');
     if (steps.length === 0) lines.push('（无步骤记录）');
     for (const item of steps) {
@@ -383,7 +442,7 @@ export function AgentPanel({
     else lines.push('（无）');
     lines.push('');
     return lines.join('\n');
-  }, [effectiveMode, elapsed, error, lastTask, logs, result, session, status, steps, task, taskId, tokens]);
+  }, [effectiveMode, elapsed, error, lastTask, logs, planUsed, result, session, status, steps, task, taskId, todos, tokens]);
 
   const exportLogs = useCallback(async () => {
     try {
@@ -395,8 +454,6 @@ export function AgentPanel({
       onNotify(`导出日志失败：${errorMessage(err)}`, 'error');
     }
   }, [buildLogText, onNotify, session.name]);
-
-  const running = status === 'running' || status === 'starting';
 
   const resetConversation = useCallback(() => {
     if (running) return;
@@ -412,6 +469,9 @@ export function AgentPanel({
     setLastTask('');
     setTask('');
     setConfirmReq(null);
+    setConfirmFeedback('');
+    setTodos([]);
+    setPlanActive(false);
     logSeqRef.current = 0;
   }, [running]);
   const formattedArgs = useMemo(() => {
@@ -445,6 +505,11 @@ export function AgentPanel({
           <span className={`agent-mode-chip mode-${effectiveMode}`} title="当前权限模式">
             <ShieldCheck size={12} /> {MODE_LABEL[effectiveMode]}
           </span>
+          {planActive && (
+            <span className="agent-mode-chip mode-plan" title="计划模式：仅允许只读观察，提交计划并经你批准后才能修改">
+              <ListChecks size={12} /> 计划模式
+            </span>
+          )}
           <button
             type="button"
             className="icon-btn"
@@ -540,6 +605,26 @@ export function AgentPanel({
           </div>
         )}
 
+        {todos.length > 0 && (
+          <section className="agent-section agent-timeline-card">
+            <div className="agent-section-title">任务清单</div>
+            <ul className="agent-todos">
+              {todos.map((item, idx) => (
+                <li key={`${idx}-${item.content}`} className={`agent-todo todo-${item.status}`}>
+                  {item.status === 'done' ? (
+                    <Check size={12} />
+                  ) : item.status === 'in_progress' ? (
+                    <Loader2 size={12} className="spin" />
+                  ) : (
+                    <CircleDot size={12} />
+                  )}
+                  <span>{item.content}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
         {steps.length > 0 && (
           <section className="agent-section agent-timeline-card">
             <div className="agent-section-title">步骤计划与执行</div>
@@ -620,6 +705,16 @@ export function AgentPanel({
             spellCheck={false}
           />
           <div className="agent-composer-bar">
+            <button
+              type="button"
+              className={`agent-plan-toggle ${planMode ? 'on' : ''}`}
+              onClick={() => setPlanMode((v) => !v)}
+              disabled={running}
+              aria-pressed={planMode}
+              data-tooltip="计划模式：先只读观察并提交执行计划，经你批准后才允许执行修改"
+            >
+              <ListChecks size={12} /> 计划模式
+            </button>
             <span className="agent-budget-note">
               {settings.agentMaxSteps} 步 · {Math.round(settings.agentTimeoutSec / 60)} 分钟预算
             </span>
@@ -651,38 +746,67 @@ export function AgentPanel({
       </form>
 
       {confirmReq && (
-        <Modal onClose={() => handleConfirm(false)} width={520} className="agent-confirm-modal" dismissable={false}>
+        <Modal onClose={() => handleConfirm(false)} width={540} className="agent-confirm-modal" dismissable={false}>
           <div className="modal-head agent-confirm-head">
             <div className="modal-head-icon grad-sunset">
-              <ShieldAlert size={20} />
+              {confirmReq.planReview ? <ListChecks size={20} /> : <ShieldAlert size={20} />}
             </div>
             <div className="modal-head-copy">
-              <h2>Agent 请求执行操作</h2>
-              <p>当前权限模式「{MODE_LABEL[effectiveMode]}」要求确认：请核对将要执行的精确动作内容，确认后才会发送到远程。</p>
+              <h2>{confirmReq.planReview ? 'Agent 请求批准执行计划' : 'Agent 请求执行操作'}</h2>
+              <p>
+                {confirmReq.planReview
+                  ? '计划模式要求先审阅并批准执行计划；批准后才会退出计划模式并执行修改，之后的动作仍遵循当前权限模式与权限规则。'
+                  : `当前权限模式「${MODE_LABEL[effectiveMode]}」要求确认：请核对将要执行的精确动作内容，确认后才会发送到远程。`}
+              </p>
             </div>
           </div>
           <div className="modal-body">
-            <div className="agent-confirm-summary">
-              <span className={`agent-risk-badge risk-${confirmReq.risk}`}>{RISK_LABEL[confirmReq.risk] || confirmReq.risk}</span>
-              <strong>{confirmReq.summary}</strong>
-            </div>
-            <div className="agent-confirm-meta">
-              <span>
-                工具 <code>{confirmReq.tool}</code>
-              </span>
-              {confirmReq.step != null && <span>第 {confirmReq.step} 步</span>}
-              {confirmReq.reason && <span>{confirmReq.reason}</span>}
-            </div>
-            <pre className="agent-confirm-args">{formattedArgs}</pre>
-            <p className="field-hint">确认仅对当前动作生效；动作内容在确认后若发生变化将被系统拒绝执行。</p>
+            {confirmReq.planReview ? (
+              <>
+                <div className="agent-confirm-meta">
+                  <span>计划模式 · 第 {confirmReq.step ?? '?'} 步</span>
+                  {confirmReq.summary && <span>{confirmReq.summary}</span>}
+                </div>
+                <pre className="agent-confirm-args agent-plan-review">{String(confirmReq.args?.plan || '')}</pre>
+                <label className="field">
+                  <span className="field-label">修改意见（拒绝时可选，会反馈给 Agent 用于调整计划）</span>
+                  <textarea
+                    className="input agent-confirm-feedback"
+                    rows={2}
+                    value={confirmFeedback}
+                    onChange={(e) => setConfirmFeedback(e.target.value)}
+                    placeholder="例如：不要移动文件，先备份到 /tmp 再修改…"
+                    spellCheck={false}
+                  />
+                </label>
+                <p className="field-hint">批准将退出计划模式；拒绝后 Agent 保持计划模式，可根据反馈修改计划后重新提交。</p>
+              </>
+            ) : (
+              <>
+                <div className="agent-confirm-summary">
+                  <span className={`agent-risk-badge risk-${confirmReq.risk}`}>{RISK_LABEL[confirmReq.risk] || confirmReq.risk}</span>
+                  <strong>{confirmReq.summary}</strong>
+                </div>
+                <div className="agent-confirm-meta">
+                  <span>
+                    工具 <code>{confirmReq.tool}</code>
+                  </span>
+                  {confirmReq.step != null && <span>第 {confirmReq.step} 步</span>}
+                  {confirmReq.reason && <span>{confirmReq.reason}</span>}
+                </div>
+                <pre className="agent-confirm-args">{formattedArgs}</pre>
+                <p className="field-hint">确认仅对当前动作生效；动作内容在确认后若发生变化将被系统拒绝执行。</p>
+              </>
+            )}
           </div>
           <div className="modal-foot">
             <div className="modal-foot-spacer" />
             <button type="button" className="btn btn-ghost" onClick={() => handleConfirm(false)}>
-              拒绝
+              {confirmReq.planReview ? '拒绝并继续规划' : '拒绝'}
             </button>
             <button type="button" className="btn btn-primary" onClick={() => handleConfirm(true)}>
-              <ShieldCheck size={15} /> 允许执行
+              {confirmReq.planReview ? <ListChecks size={15} /> : <ShieldCheck size={15} />}
+              {confirmReq.planReview ? '批准并执行' : '允许执行'}
             </button>
           </div>
         </Modal>
