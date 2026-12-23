@@ -144,7 +144,7 @@ async function main() {
               args: tc.args || {},
               parseError: tc.parseError || '',
             })),
-            usage: { total_tokens: 20 },
+            usage: item.usage || { total_tokens: 20 },
           };
         },
       };
@@ -178,7 +178,6 @@ async function main() {
           stepTimeoutSec: 60,
           taskTimeoutSec: 300,
           modelTimeoutSec: 90,
-          maxTokens: 100000,
           safetyMode: 'always',
           vision: true,
           ...settings,
@@ -330,6 +329,16 @@ async function main() {
         timeoutCode = err instanceof AgentStopError ? err.code : 'other';
       }
       check('withTimeout rejects with AgentStopError timeout code', timeoutCode === 'timeout', timeoutCode);
+    }
+
+    /* ---------------- token budget is not enforced ---------------- */
+    {
+      const noBudget = makeRuntime({
+        script: [{ content: '超大 Token 用量下仍然完成。', toolCalls: [], usage: { total_tokens: 99999999 } }],
+        settings: { safetyMode: 'always' },
+      });
+      const res = await noBudget.runtime.run('不限制 Token 预算');
+      check('agent does not stop on token usage (no token budget limit)', res.status === 'done' && res.tokens >= 99999999 && res.result.includes('仍然完成'), JSON.stringify({ status: res.status, tokens: res.tokens }));
     }
 
     /* ---------------- failure threshold, invalid model output ---------------- */

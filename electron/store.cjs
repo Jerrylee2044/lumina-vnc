@@ -26,7 +26,6 @@ const DEFAULT_SETTINGS = {
   agentTimeoutSec: 900,
   agentStepTimeoutSec: 120,
   agentModelTimeoutSec: 180,
-  agentMaxTokens: 120000,
   agentSafetyMode: 'always',
   agentEnableOcr: true,
   agentEnableUia: true,
@@ -638,7 +637,6 @@ class Store {
       timeoutSec: raw.agentTimeoutSec,
       stepTimeoutSec: raw.agentStepTimeoutSec,
       modelTimeoutSec: raw.agentModelTimeoutSec,
-      maxTokens: raw.agentMaxTokens,
       safetyMode: normalizeAgentSafetyMode(raw.agentSafetyMode, DEFAULT_SETTINGS.agentSafetyMode),
       enableOcr: raw.agentEnableOcr,
       vision: raw.agentVision,
@@ -663,7 +661,6 @@ class Store {
       agentTimeoutSec: [10, 1800],
       agentStepTimeoutSec: [3, 300],
       agentModelTimeoutSec: [5, 300],
-      agentMaxTokens: [2000, 500000],
     };
     for (const [key, value] of Object.entries(patch)) {
       if (key === 'agentApiKey') {

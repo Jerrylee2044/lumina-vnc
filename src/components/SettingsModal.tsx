@@ -573,19 +573,10 @@ export function SettingsModal({
                     onChange={(e) => onSave({ agentModelTimeoutSec: Number(e.target.value) })}
                   />
                 </label>
-                <label className="field">
-                  <span className="field-label">Token 预算</span>
-                  <input
-                    className="input"
-                    type="number"
-                    min={2000}
-                    max={500000}
-                    step={1000}
-                    value={settings.agentMaxTokens}
-                    onChange={(e) => onSave({ agentMaxTokens: Number(e.target.value) })}
-                  />
-                </label>
               </div>
+              <p className="settings-note">
+                不设 Token 预算上限；任务仅受最大步数与超时约束。实际 Token 消耗仍会显示在 Agent 面板与导出日志中，供参考。
+              </p>
 
               <div className="settings-section-title" style={{ marginTop: 20 }}>
                 观察与定位

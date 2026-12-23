@@ -231,7 +231,6 @@ class AgentManager {
         stepTimeoutSec: agentConfig.stepTimeoutSec,
         taskTimeoutSec: agentConfig.timeoutSec,
         modelTimeoutSec: agentConfig.modelTimeoutSec,
-        maxTokens: agentConfig.maxTokens,
         safetyMode,
         vision: agentConfig.vision,
         localRoots,

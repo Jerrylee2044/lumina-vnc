@@ -303,7 +303,6 @@ class AgentRuntime {
     this.modelTimeoutMs = Number(deps.modelTimeoutMs) > 0
       ? Number(deps.modelTimeoutMs)
       : Math.min(300000, Math.max(5000, (Number(this.settings.modelTimeoutSec) || 90) * 1000));
-    this.maxTokens = Math.min(500000, Math.max(2000, Number.parseInt(this.settings.maxTokens, 10) || 40000));
     this.safetyMode = normalizeSafetyMode(this.settings.safetyMode);
     this.vision = this.settings.vision !== false;
     this._cancelled = false;
@@ -418,9 +417,6 @@ class AgentRuntime {
         const content = String(response && response.content ? response.content : '');
         const toolCalls = Array.isArray(response && response.toolCalls) ? response.toolCalls : [];
         totalTokens += Number(response && response.usage && response.usage.total_tokens) || Math.ceil(estimateChars(messages) / 4);
-        if (totalTokens > this.maxTokens) {
-          throw new AgentStopError(`Token 预算已用尽（${totalTokens}/${this.maxTokens}）`, 'token_budget');
-        }
 
         const assistantMessage = { role: 'assistant', content: content || null };
         if (toolCalls.length) {

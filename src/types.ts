@@ -176,7 +176,6 @@ export interface Settings {
   agentTimeoutSec: number;
   agentStepTimeoutSec: number;
   agentModelTimeoutSec: number;
-  agentMaxTokens: number;
   agentSafetyMode: AgentSafetyMode;
   agentEnableOcr: boolean;
   agentEnableUia: boolean;
@@ -635,7 +634,6 @@ export const DEFAULT_SETTINGS: Settings = {
   agentTimeoutSec: 900,
   agentStepTimeoutSec: 120,
   agentModelTimeoutSec: 180,
-  agentMaxTokens: 120000,
   agentSafetyMode: 'always',
   agentEnableOcr: true,
   agentEnableUia: true,
