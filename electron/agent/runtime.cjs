@@ -68,12 +68,14 @@ function buildSystemPrompt(session, settings = {}) {
     `当前会话协议：${protocol}；目标：${session.host || ''}${session.port ? `:${session.port}` : ''}；初始分辨率：${resolution}。`,
     protocol === 'SSH'
       ? 'SSH 命令会在用户面前可见的交互式控制台（终端）中输入并执行，请直接用终端工具操作并观察结果，保持命令清晰可读。'
-      : 'GUI 操作会直接发送到用户正在观看的远程桌面，请等待截图验证后再继续。',
+      : `GUI 操作会直接发送到用户正在观看的远程桌面，请等待截图验证后再继续。${session.hasSsh ? '本会话同时配置了 SSH 通道，可用 ssh_exec / sftp_* 辅助检查文件与进程；图形界面操作优先使用 ui_snapshot 的引用或网格截图，避免盲猜坐标。' : ''}`, 
     'GUI 坐标规则：调用 gui_screenshot 获取画面后，gui_click / gui_move / gui_scroll 的 x、y 使用最近一张截图的图像像素坐标（0..imageWidth, 0..imageHeight），系统会自动换算为远程分辨率。执行坐标动作前必须先截图。',
     'Harness 识别与控制流程：Windows RDP 优先调用 ui_snapshot 获取 UI Automation 元素引用（@eN）与带标注截图，再用 ui_click / ui_fill / ui_toggle / ui_select / ui_expand 按引用操作；查找文字用 locate_text（@tN）；等待加载、弹窗或文本出现用 ui_wait（text/stable/change/element/time）；看不清细节用 gui_inspect（可传 ref 或区域）放大查看。其他协议先 ui_snapshot 获取带坐标网格的截图，再用 gui_click 坐标操作。每次动作后系统会自动截图验证并给出 changed=true/false；若 changed=false 不要假定成功，应重新观察或调整策略。',
     '安全原则：不尝试提权，不修改系统安全配置，不读取或泄露凭据、私钥、令牌；删除、格式化、关机等高风险动作会被拦截。需要确认时等待用户决定，被拒绝后应重新规划或结束。',
     '处理大段文本或大文件写入（例如数百首诗、长脚本、长配置）：优先使用 sftp_write 分块写入并用 append=true 逐段追加，每次控制在一两千字左右；避免用超长 ssh_exec heredoc 写文件。每写完一块检查成功状态，全部完成后用 sftp_list 检查目标目录中的文件与大小作为验证证据，不要反复提交相同内容。',
     '长耗时任务（下载大文件、安装、构建等）：不要把耗时命令放在前台等待。后台启动时务必重定向三个标准流并输出进程号，例如 `nohup <命令> </dev/null >/路径/task.log 2>&1 & echo $!`，然后使用短命令（`ps -p <PID>`、`tail -n 20 日志`、`ls -l`）配合不超过 10 秒的短 sleep 轮询进度；不要执行超过 30 秒的 sleep 或超长前台命令。若某条命令确实需要更长时间，可设置 timeout_ms（最大 120000）；单次工具超时会返回失败结果，你可以继续观察后重新规划，不需要放弃任务。',
+    '任务收尾原则：如果用户的问题只需要信息（例如“下载到哪个路径”），一旦从已观察结果中获得确切答案就立即给出最终回答并结束，不要把“顺便打开目录”等可选的附加动作做成无限尝试；附加动作最多尝试 2–3 次，失败后明确告知用户已获得的答案与未完成的可选动作。',
+    '避免盲目循环：每 3–5 步回顾整体目标与已有证据；VNC 或没有 UI Automation/OCR 引用的画面不要连续盲猜坐标点击，优先使用截图确认、SSH 命令或直接汇报；不要反复执行雷同的探测命令。',
     '若证据不足或工具失败，说明原因并重新观察后再尝试；连续失败或任务无法完成时如实汇报。',
     '最终回答使用简洁的中文，说明已完成什么、验证证据与任何未完成的部分。',
     settings.agentVision === false ? '当前未启用视觉截图输入，请依赖结构化工具。' : '',
@@ -98,13 +100,13 @@ function estimateChars(messages) {
   return chars;
 }
 
-function compactMessages(messages, maxChars = 90000) {
+function compactMessages(messages, maxChars = 48000) {
   const list = messages.map((m) => m);
   if (list.length <= 2) return list;
   const head = list.slice(0, 1);
   const firstUser = list[1] && list[1].role === 'user' ? [list[1]] : [];
   let tail = list.slice(1 + firstUser.length);
-  while (tail.length > 26) {
+  while (tail.length > 18) {
     tail = tail.slice(1);
     while (tail.length && tail[0].role === 'tool') tail = tail.slice(1);
   }
@@ -122,7 +124,7 @@ function compactMessages(messages, maxChars = 90000) {
   }
   let merged = [...head, ...firstUser, ...tail];
 
-  // Keep only the last 3 images to bound context size.
+  // Keep only the last 2 images to bound context size.
   let imageCount = 0;
   for (let i = merged.length - 1; i >= 0; i -= 1) {
     const msg = merged[i];
@@ -133,7 +135,7 @@ function compactMessages(messages, maxChars = 90000) {
       }
       if (hasImage) {
         imageCount += 1;
-        if (imageCount > 3) {
+        if (imageCount > 2) {
           merged[i] = {
             ...msg,
             content: msg.content.map((part) =>
@@ -147,8 +149,8 @@ function compactMessages(messages, maxChars = 90000) {
 
   // Truncate oversized tool outputs.
   merged = merged.map((msg) => {
-    if (msg.role === 'tool' && typeof msg.content === 'string' && msg.content.length > 5000) {
-      return { ...msg, content: truncateText(msg.content, 5000).text };
+    if (msg.role === 'tool' && typeof msg.content === 'string' && msg.content.length > 3200) {
+      return { ...msg, content: truncateText(msg.content, 3200).text };
     }
     return msg;
   });
@@ -296,7 +298,7 @@ class AgentRuntime {
     this.verifyDelayMs = deps.verifyDelayMs == null ? 180 : Number(deps.verifyDelayMs);
     this.autoVerify = deps.autoVerify !== false;
     this.abortController = new AbortController();
-    this.maxSteps = Math.min(60, Math.max(1, Number.parseInt(this.settings.maxSteps, 10) || 12));
+    this.maxSteps = Math.min(2000, Math.max(1, Number.parseInt(this.settings.maxSteps, 10) || 30));
     this.stepTimeoutMs = Number(deps.stepTimeoutMs) > 0
       ? Number(deps.stepTimeoutMs)
       : Math.min(300000, Math.max(3000, (Number(this.settings.stepTimeoutSec) || 60) * 1000));
@@ -373,6 +375,7 @@ class AgentRuntime {
     let consecutiveNoChange = 0;
     const readCache = new Map();
     const recentActs = new Map();
+    const actionCounts = new Map();
 
     const checkCancel = () => {
       if (this._cancelled || signal.aborted) throw new AgentCancelledError();
@@ -630,6 +633,9 @@ class AgentRuntime {
                 if (lastAct && nowMs - lastAct < 1200) {
                   result = { success: false, duplicate: true, error: '检测到重复动作，已跳过；请先重新观察再决定下一步' };
                   this._log('warn', `已跳过重复动作：${decision.summary}`, { step: stepCount, tool: call.name });
+                } else if ((actionCounts.get(argsKey) || 0) >= 3) {
+                  result = { success: false, duplicate: true, error: '同一动作已重复执行多次，已跳过；请重新观察或直接给出最终结论，不要继续重复尝试' };
+                  this._log('warn', `已拦截跨步骤重复动作：${decision.summary}`, { step: stepCount, tool: call.name });
                 }
               }
               if (!result) {
@@ -674,6 +680,7 @@ class AgentRuntime {
                 if (result.error == null) result.error = '';
                 if (decision && (decision.risk === 'low' || decision.risk === 'medium') && ACT_TOOL_RE.test(call.name)) {
                   recentActs.set(argsKey, this.now());
+                  actionCounts.set(argsKey, (actionCounts.get(argsKey) || 0) + 1);
                 }
                 if (isReadTool) {
                   const forCache = { ...result };
@@ -792,7 +799,7 @@ class AgentRuntime {
           const modelResult = { ...safeResult };
           if (typeof modelResult.image === 'string') delete modelResult.image;
           if (typeof modelResult.screenshot === 'string') delete modelResult.screenshot;
-          const toolText = truncateText(JSON.stringify(modelResult), 8000).text;
+          const toolText = truncateText(JSON.stringify(modelResult), 4000).text;
           pendingToolMessages.push({ role: 'tool', tool_call_id: call.id, content: toolText });
           if (image && this.vision) {
             const meta = lastShot.metadata || {};

@@ -677,7 +677,7 @@ class Store {
       defaultQuality: [0, 9],
       defaultCompression: [0, 9],
       autoReconnectAttempts: [1, 10],
-      agentMaxSteps: [1, 60],
+      agentMaxSteps: [1, 2000],
       agentTimeoutSec: [10, 1800],
       agentStepTimeoutSec: [3, 300],
       agentModelTimeoutSec: [5, 300],

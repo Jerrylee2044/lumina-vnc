@@ -7,7 +7,7 @@
 ![Electron](https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white)
 ![noVNC](https://img.shields.io/badge/noVNC-1.7-6c63ff.svg)
-![Version](https://img.shields.io/badge/version-1.4.0-8b7bff.svg)
+![Version](https://img.shields.io/badge/version-1.4.1-8b7bff.svg)
 
 Lumina VNC 是一款基于 **Electron + React + noVNC + Guacamole/FreeRDP + IronRDP + xterm.js** 的现代远程连接客户端，支持 VNC、RDP（Windows 远程桌面）、SSH（交互式终端）与 SFTP，并内置 **远程会话 Agent** 自动化能力。它把命令行工具的强大能力装进一个精致、顺手的桌面应用：多标签会话、X509Plain/TLS、SSH 终端、跳板机、主机指纹校验、一键初始化远程桌面、远程资源监控、SFTP、灵活缩放与画质控制、剪贴板同步、全分辨率截图、WebM / asciicast 会话录制、命令面板、主题系统，以及可观察、可计划、可确认、可审计的远程任务自动化。
 
@@ -217,8 +217,8 @@ npm run dist:dir          # 生成 release/linux-unpacked
 ### 构建 Debian 安装包
 
 ```bash
-npm run dist:deb          # 生成 release/Lumina-VNC-1.4.0-amd64.deb
-sudo dpkg -i release/Lumina-VNC-1.4.0-amd64.deb
+npm run dist:deb          # 生成 release/Lumina-VNC-1.4.1-amd64.deb
+sudo dpkg -i release/Lumina-VNC-1.4.1-amd64.deb
 ```
 
 Debian/Ubuntu 系也可直接从 GitHub Releases 下载 `.deb` 安装包。
@@ -235,14 +235,14 @@ Debian/Ubuntu 系也可直接从 GitHub Releases 下载 `.deb` 安装包。
 ./scripts/uninstall-local.sh
 ```
 
-> 打包便携版 AppImage：`npm run dist`，产物位于 `release/Lumina-VNC-1.4.0-x86_64.AppImage`；Debian 安装包使用 `npm run dist:deb`（需要网络下载 electron-builder 的打包工具）。
+> 打包便携版 AppImage：`npm run dist`，产物位于 `release/Lumina-VNC-1.4.1-x86_64.AppImage`；Debian 安装包使用 `npm run dist:deb`（需要网络下载 electron-builder 的打包工具）。
 
 ### 构建 Windows 安装包
 
 在 Linux 上可直接交叉构建 Windows x64 NSIS 安装器：
 
 ```bash
-npm run dist:win          # 生成 release/Lumina-VNC-Setup-1.4.0-x64.exe
+npm run dist:win          # 生成 release/Lumina-VNC-Setup-1.4.1-x64.exe
 ```
 
 安装器支持自选安装目录、桌面快捷方式与开始菜单快捷方式，未配置代码签名证书时 Windows 可能显示 SmartScreen 提示。
@@ -402,7 +402,7 @@ Lumina 在会话工作区中内置了 **会话 Agent**，通过顶部工具栏�
    - **模型服务地址**：任意 OpenAI 兼容端点，例如 `https://api.openai.com/v1`、`http://127.0.0.1:11434/v1`（Ollama）或企业自建网关；
    - **模型名称**：如 `gpt-4o-mini`、`qwen2.5:14b` 或自建模型名；
    - **API Key**：使用系统密钥环加密保存为 `settings.json` 中的 `agentApiKeyEnc`，不会返回渲染进程、不会出现在日志/审计记录/提示词上下文中。
-2. 按需调整 **最大步数**、**任务总超时 / 单步工具超时 / 模型请求超时**，以及是否启用 **本地 OCR 与元素定位**、**RDP UI Automation** 与 **截图视觉输入**。不设 Token 预算上限，实际 Token 消耗仅作展示与日志记录。
+2. 按需调整 **最大步数（1–2000 步，可自定义）**、**任务总超时 / 单步工具超时 / 模型请求超时**，以及是否启用 **本地 OCR 与元素定位**、**RDP UI Automation** 与 **截图视觉输入**。不设 Token 预算上限，实际 Token 消耗仅作展示与日志记录。
 3. 连接任意 VNC / RDP / SSH 会话，打开 Agent 面板，描述任务并点击 **开始任务**。Agent 会展示步骤计划、每一步工具调用、耗时、执行日志与最终结果；可随时 **停止任务**，完成后可一键 **重试**。
 
 ### 权限模式
@@ -429,7 +429,7 @@ Lumina 在会话工作区中内置了 **会话 Agent**，通过顶部工具栏�
 - **VNC**：复用 noVNC 帧缓冲与输入通道，提供截图、鼠标/键盘/滚轮、剪贴板与快捷键；配置了 SSH 隧道/监控时，文件与命令操作走 SFTP/SSH。
 - **坐标与验证**：模型使用最近一次截图的图像像素坐标，运行时按 `imageWidth/imageHeight → remoteWidth/remoteHeight` 换算为远程分辨率，渲染层再按当前缩放与画布矩形映射；执行坐标动作前必须先截图。所有 GUI 动作后自动重新截图验证，并对前后截图做哈希比对输出 `changed=true/false`；连续 4 次敏感操作画面未变化会触发无进展保护并停止任务，避免无效循环。
 - **可见的控制台操作**：SSH 会话中 Agent 直接在终端控制台输入命令并显示输出，步骤面板标注“控制台”；GUI 会话直接向远程桌面发送键鼠并通过截图验证。
-- **效率与准确率**：只读观察支持短期缓存与节流、重复动作自动跳过、上下文与工具输出裁剪压缩；有限重试、连续 3 次失败立即停止、非法模型输出（未知工具/坏 JSON）立即停止；仅受最大步数与超时约束，**不设 Token 预算上限**。
+- **效率与准确率**：只读观察支持短期缓存与节流、重复动作自动跳过；上下文自动裁剪（最多保留最近 2 张截图、单条工具输出截断、总上下文压缩到约 4.8 万字符），截图默认压缩为 1024 宽 JPEG，显著降低多步任务的 Token 消耗；提示模型在信息已足够时直接收尾，可选附加动作限次，VNC 无可靠定位时不盲目连续点击，并跨步骤拦截重复动作；最大步数可自定义 1–2000 步。仅受最大步数与超时约束，**不设 Token 预算上限**。
 - **日志导出**：Agent 面板提供「导出日志」按钮，将任务、步骤计划、执行日志、耗时/Token、权限模式与最终结果导出为 `.log` 文件（导出前同样脱敏）；**设置 → 会话 Agent** 还提供「导出审计日志」，可导出完整 JSONL 审计记录。
 - **大文件与长任务**：默认预算为 30 步 / 15 分钟（不限制 Token 预算，实际用量仅展示），单步工具超时默认 180 秒，单次模型输出上限 4096；系统提示引导大文本优先使用 `sftp_write` 分块写入并用 `sftp_list` / `sftp_read` 验证；后台下载/长任务使用 `nohup ... </dev/null >log 2>&1 &` 重定向三个标准流并短轮询，避免长时间 sleep；单次工具超时只作为本步失败返回给模型重新规划，不会终止整个任务；`ssh_exec` 会按 `timeout_ms`（最大 120 秒）自动放宽外层超时；超过终端行长度限制的超长命令自动回退到独立 exec 通道。
 - **Agent 面板布局**：对话式时间线 + 底部输入区的 XYCode 风格布局——顶部会话标题、权限模式与导出/设置/新任务；中间滚动展示任务气泡、状态、步骤计划、执行日志与结果卡片；底部圆角输入框支持 Enter 发送、Shift+Enter 换行。
@@ -543,13 +543,13 @@ npm run test:monitor       # 模拟 SSH 服务器：远程资源监控采集、�
 npm run test:rdp           # RDP 连接表单、凭据保存、错误提示与连接流程（6 项）
 npm run test:rdp-agent     # Windows 版 agent-rdp RDP 引擎：画面、输入、剪贴板、特殊按键与错误提示（8 项）
 npm run test:ssh           # SSH 终端：指纹确认、xterm 交互、重连、SFTP、广播输入、跳板机（14 项）
-npm run test:agent-core    # Agent 运行时/Harness/权限模式：循环/取消/超时恢复/坐标换算/风险拦截/确认绑定/脱敏/大文件写入/无 Token 预算上限/多工具顺序/元素快照引用/OCR/等待/画面变化检测（62 项）
+npm run test:agent-core    # Agent 运行时/Harness/权限模式：循环/取消/超时恢复/坐标换算/风险拦截/确认绑定/脱敏/大文件写入/无 Token 预算上限/多工具顺序/元素快照引用/OCR/等待/画面变化检测/上下文图片裁剪/最大步数 2000（64 项）
 npm run test:agent-ssh     # Agent SSH 适配器与可见控制台执行：命令/诊断/超时/取消/路由（14 项）
 npm run test:agent         # 会话 Agent 端到端：设置、面板、确认弹窗、GUI 观察→点击→验证、Harness 网格快照与局部放大、日志导出、取消与审计（16 项）
 npm run test:agent-console # 会话 Agent SSH 控制台端到端：命令在终端中可见执行、输出实时渲染与面板标记（4 项）
 npm run test:provision     # 一键初始化远程桌面端到端测试（需要可 SSH 登录的测试目标）
 npm run test:packaged      # 已安装的打包版本冒烟测试（3 项，需先 install-local.sh）
-npm test                   # 十二项串行执行（共 213 项）
+npm test                   # 十二项串行执行（共 215 项）
 npm run mock-vnc -- --port 5901 --auth vnc --fail-first
 ```
 

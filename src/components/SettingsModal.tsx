@@ -535,7 +535,7 @@ export function SettingsModal({
                     className="input"
                     type="number"
                     min={1}
-                    max={60}
+                    max={2000}
                     value={settings.agentMaxSteps}
                     onChange={(e) => onSave({ agentMaxSteps: Number(e.target.value) })}
                   />

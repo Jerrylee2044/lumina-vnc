@@ -123,7 +123,7 @@ function readBody(req) {
           {
             id: 'call_click',
             type: 'function',
-            function: { name: 'gui_click', arguments: JSON.stringify({ x: 640, y: 400, button: 'left' }) },
+            function: { name: 'gui_click', arguments: JSON.stringify({ x: 512, y: 320, button: 'left' }) },
           },
         ],
       });

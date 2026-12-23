@@ -2069,7 +2069,7 @@ export function SessionWorkspace({
       const annotations = Array.isArray(a.annotations)
         ? a.annotations.filter((it: any) => it && Number.isFinite(Number(it.x)) && Number.isFinite(Number(it.y)) && Number(it.width) > 0 && Number(it.height) > 0)
         : [];
-      const frame = captureCanvasFrame(canvas, 1280, 0.68, {
+      const frame = captureCanvasFrame(canvas, 1024, 0.62, {
         annotations,
         grid: Boolean(a.grid),
       });

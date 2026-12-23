@@ -265,6 +265,7 @@ class AgentManager {
         name: options.session && options.session.name ? options.session.name : conn ? conn.name : '',
         width: options.session && options.session.width ? options.session.width : 0,
         height: options.session && options.session.height ? options.session.height : 0,
+        hasSsh: Boolean(sshConfig && sshConfig.host && (sshConfig.user || sshConfig.username)),
       },
       secrets,
     });

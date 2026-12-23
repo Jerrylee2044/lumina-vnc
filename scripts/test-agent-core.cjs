@@ -428,6 +428,9 @@ async function main() {
       });
       const res = await noBudget.runtime.run('不限制 Token 预算');
       check('agent does not stop on token usage (no token budget limit)', res.status === 'done' && res.tokens >= 99999999 && res.result.includes('仍然完成'), JSON.stringify({ status: res.status, tokens: res.tokens }));
+      const maxStepsRuntime = makeRuntime({ script: [{ content: 'ok', toolCalls: [] }], settings: { maxSteps: 5000 } }).runtime;
+      const customStepsRuntime = makeRuntime({ script: [{ content: 'ok', toolCalls: [] }], settings: { maxSteps: 1500 } }).runtime;
+      check('max steps is customizable up to 2000', maxStepsRuntime.maxSteps === 2000 && customStepsRuntime.maxSteps === 1500, JSON.stringify({ clamp: maxStepsRuntime.maxSteps, custom: customStepsRuntime.maxSteps }));
     }
 
     /* ---------------- failure threshold, invalid model output ---------------- */
@@ -520,6 +523,13 @@ async function main() {
       }
       const compacted = compactMessages(messages);
       check('context compaction trims old messages and oversized tool outputs', compacted.length < messages.length && estimateChars(compacted) < 90000 && compacted[0].role === 'system' && compacted[1].role === 'user', JSON.stringify({ before: messages.length, after: compacted.length, chars: estimateChars(compacted) }));
+      const imgMsgs = [{ role: 'system', content: 'sys' }, { role: 'user', content: 'task' }];
+      for (let i = 0; i < 5; i += 1) {
+        imgMsgs.push({ role: 'user', content: [{ type: 'text', text: `image ${i}` }, { type: 'image_url', image_url: { url: `data:image/jpeg;base64,IMG${i}` } }] });
+      }
+      const compactImgs = compactMessages(imgMsgs);
+      const imageParts = compactImgs.reduce((n, m) => n + (Array.isArray(m.content) ? m.content.filter((p) => p.type === 'image_url').length : 0), 0);
+      check('context compaction keeps at most the latest two images and bounds context size', imageParts <= 2 && estimateChars(compactImgs) < 50000, `imageParts=${imageParts}`);
       let validPairing = true;
       for (let i = 2; i < compacted.length; i += 1) {
         const m = compacted[i];

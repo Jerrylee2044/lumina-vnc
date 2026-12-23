@@ -363,7 +363,7 @@ export function AgentPanel({
     lines.push('## 步骤计划与执行');
     if (steps.length === 0) lines.push('（无步骤记录）');
     for (const item of steps) {
-      const meta = [item.tool, item.executedIn === 'terminal' ? '控制台' : '', item.risk ? RISK_LABEL[item.risk] || item.risk : '', item.durationMs != null ? `${item.durationMs} ms` : '', item.status]
+      const meta = [item.tool, item.executedIn === 'terminal' ? '控制台' : '', item.risk ? RISK_LABEL[item.risk] || item.risk : '', item.changed === true ? '画面已变化' : item.changed === false ? '画面未变化' : '', item.durationMs != null ? `${item.durationMs} ms` : '', item.status]
         .filter(Boolean)
         .join(' · ');
       lines.push(`[${item.step}.${item.index}] ${redactLogText(item.title)} (${meta})`);
