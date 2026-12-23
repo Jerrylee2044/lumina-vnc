@@ -1721,15 +1721,18 @@
   flex: 1;
   min-height: 0;
   min-width: 0;
-  padding: 10px 12px 8px;
+  padding: 0;
   overflow: hidden;
 }
 
 .ssh-terminal-host .xterm {
   height: 100%;
+  padding: 10px 12px 8px;
+  box-sizing: border-box;
 }
 
 .ssh-terminal-host .xterm-viewport {
+  right: 0;
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
 }
