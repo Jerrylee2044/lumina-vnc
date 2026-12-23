@@ -618,6 +618,11 @@
   scrollbar-color: var(--hairline) transparent;
 }
 
+.agent-transcript > * {
+  flex: 0 0 auto;
+  min-height: 0;
+}
+
 .agent-welcome {
   margin: auto 0;
   padding: 20px 14px;
@@ -750,6 +755,7 @@
   flex: 1;
   min-width: 0;
   max-height: none;
+  overflow: visible;
 }
 
 .agent-timeline-card {
@@ -757,6 +763,13 @@
   border-radius: 12px;
   background: var(--surface-2);
   border: 1px solid var(--hairline);
+  flex: 0 0 auto;
+  overflow: hidden;
+}
+
+.agent-timeline-card.agent-log-section {
+  flex: 0 0 auto;
+  min-height: 0;
 }
 
 .agent-timeline-card .agent-section-title {
@@ -776,6 +789,8 @@
   padding: 0;
   background: transparent;
   border: none;
+  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .agent-timeline-card .agent-step {
