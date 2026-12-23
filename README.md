@@ -7,7 +7,7 @@
 ![Electron](https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white)
 ![noVNC](https://img.shields.io/badge/noVNC-1.7-6c63ff.svg)
-![Version](https://img.shields.io/badge/version-1.5.0-8b7bff.svg)
+![Version](https://img.shields.io/badge/version-1.6.0-8b7bff.svg)
 
 Lumina VNC 是一款基于 **Electron + React + noVNC + Guacamole/FreeRDP + IronRDP + xterm.js** 的现代远程连接客户端，支持 VNC、RDP（Windows 远程桌面）、SSH（交互式终端）与 SFTP，并内置 **远程会话 Agent** 自动化能力。它把命令行工具的强大能力装进一个精致、顺手的桌面应用：多标签会话、X509Plain/TLS、SSH 终端、跳板机、主机指纹校验、一键初始化远程桌面、远程资源监控、SFTP、灵活缩放与画质控制、剪贴板同步、全分辨率截图、WebM / asciicast 会话录制、命令面板、主题系统，以及可观察、可计划、可确认、可审计的远程任务自动化。
 
@@ -217,8 +217,8 @@ npm run dist:dir          # 生成 release/linux-unpacked
 ### 构建 Debian 安装包
 
 ```bash
-npm run dist:deb          # 生成 release/Lumina-VNC-1.5.0-amd64.deb
-sudo dpkg -i release/Lumina-VNC-1.5.0-amd64.deb
+npm run dist:deb          # 生成 release/Lumina-VNC-1.6.0-amd64.deb
+sudo dpkg -i release/Lumina-VNC-1.6.0-amd64.deb
 ```
 
 Debian/Ubuntu 系也可直接从 GitHub Releases 下载 `.deb` 安装包。
@@ -235,14 +235,14 @@ Debian/Ubuntu 系也可直接从 GitHub Releases 下载 `.deb` 安装包。
 ./scripts/uninstall-local.sh
 ```
 
-> 打包便携版 AppImage：`npm run dist`，产物位于 `release/Lumina-VNC-1.5.0-x86_64.AppImage`；Debian 安装包使用 `npm run dist:deb`（需要网络下载 electron-builder 的打包工具）。
+> 打包便携版 AppImage：`npm run dist`，产物位于 `release/Lumina-VNC-1.6.0-x86_64.AppImage`；Debian 安装包使用 `npm run dist:deb`（需要网络下载 electron-builder 的打包工具）。
 
 ### 构建 Windows 安装包
 
 在 Linux 上可直接交叉构建 Windows x64 NSIS 安装器：
 
 ```bash
-npm run dist:win          # 生成 release/Lumina-VNC-Setup-1.5.0-x64.exe
+npm run dist:win          # 生成 release/Lumina-VNC-Setup-1.6.0-x64.exe
 ```
 
 安装器支持自选安装目录、桌面快捷方式与开始菜单快捷方式，未配置代码签名证书时 Windows 可能显示 SmartScreen 提示。
@@ -445,12 +445,16 @@ Lumina 在会话工作区中内置了 **会话 Agent**，通过顶部工具栏�
   - 结构化操作：`ui_click`（优先 UIA Click，失败或 OCR 引用自动回退中心坐标点击）、`ui_fill`（UIA Fill 并回读值验证）、`ui_toggle`、`ui_select`、`ui_expand`；`ui_windows` 枚举窗口、`ui_focus_window` 切换焦点。
   - 等待与细节：`ui_wait` 支持等待 OCR 文本出现（`text`）、画面稳定（`stable`）、画面变化（`change`）、UIA 元素状态（`element`）与短暂等待（`time`）；`gui_inspect` 可按引用或区域裁剪放大查看细节，不改变整体截图坐标映射。
   - 仍保留 `gui_screenshot / gui_click / gui_move / gui_scroll / gui_type / gui_key / gui_chord / gui_clipboard_get / gui_clipboard_set` 作为通用视觉与键鼠通道；脚本化引导仅在连接时临时注入，不在远程留下常驻代理。
+- **批量 GUI 命令（`gui_commands`）**：模型可一次输出多行逐行命令（`click` / `double` / `move` / `scroll` / `type "..."` / `press ctrl+l` / `inspect` / `screenshot` / `wait`），运行时逐行展开为顺序工具调用并分别做安全策略与确认，坐标仍按最近截图映射；批次中任一行失败或被拦截会跳过后续行，批次完成后统一截图验证（若以 `wait` 结尾则在等待后验证），减少多轮工具往返与 Token 消耗。模型客户端支持 OpenAI 兼容的 SSE 流式响应：当模型以流式返回 `gui_commands` 的 `commands` 参数时，运行时增量解析 JSON 字符串并按行立即执行（上一行执行时模型仍在写下一行），流结束后再统一完成授权/验证；不支持 SSE 的端点自动回退为整批解析。
+- **本地 MCP 服务（可选）**：**设置 → 会话 Agent → 启用本地 MCP 服务** 后在 `127.0.0.1:8766` 提供 Streamable HTTP MCP（实际端口与 Bearer 令牌写入数据目录 `mcp.json`，权限 0600，端口冲突时自动顺延）；已连接的会话会向主进程注册，外部 Agent 可调用 `lumina_sessions`、`lumina_run_task`、`lumina_task_status`、`lumina_observe`、`lumina_stop`，任务仍走同一套 Agent 运行时、权限策略、确认流程与审计日志，`lumina_observe` 只返回最新截图与元数据、不发送输入。
+- **帧差门控与变更等待**：渲染层截图附带 96×60 灰度缩略图，主进程 `FrameRing` 计算帧差（阈值 1.5、2 秒心跳）并保留最近 8 帧；动作后验证会带 `wait_change_ms=900` 在同一画面上等待实际变化，返回 `changed / diffScore / frameSeq`，避免固定延迟后截图造成的误判或空等。
+- **快决策模型（可选）**：**设置 → 会话 Agent → 启用快决策模型** 后，动作前对中风险操作做一次简短风险评估（超过阈值自动升级为需确认），动作后结合新截图判断 `step_done` 并记录 `semanticDone`；复用当前模型端点，使用小输出预算，失败时仅告警并回退现有策略。
 - **VNC**：复用 noVNC 帧缓冲与输入通道，提供截图、鼠标/键盘/滚轮、剪贴板与快捷键；配置了 SSH 隧道/监控时，文件与命令操作走 SFTP/SSH。
 - **打开远程桌面目录**：`open_remote_directory` 针对 VNC/RDP/SSH 会话（需配置 SSH 通道）的“打开目录/打开所在位置”需求，自动读取远程桌面会话进程的 `DISPLAY / WAYLAND_DISPLAY / DBUS_SESSION_BUS_ADDRESS / XAUTHORITY / XDG_RUNTIME_DIR`，校验 X11 socket 后调用文件管理器（nemo / nautilus / thunar / pcmanfm / dolphin 等）或 `xdg-open` 打开目标目录（传入文件时打开其所在目录）；无需模型手工探测 X11、窗口管理器或逐个尝试 display，低风险动作在「必要时询问 / 完全自动」下自动执行，在「始终询问」下需确认。
-- **坐标与验证**：模型使用最近一次截图的图像像素坐标，运行时按 `imageWidth/imageHeight → remoteWidth/remoteHeight` 换算为远程分辨率，渲染层再按当前缩放与画布矩形映射；执行坐标动作前必须先截图。所有 GUI 动作后自动重新截图验证，并对前后截图做哈希比对输出 `changed=true/false`；连续 4 次敏感操作画面未变化会触发无进展保护并停止任务，避免无效循环。
+- **坐标与验证**：模型使用最近一次截图的图像像素坐标，运行时按 `imageWidth/imageHeight → remoteWidth/remoteHeight` 换算为远程分辨率，渲染层再按当前缩放与画布矩形映射；执行坐标动作前必须先截图。所有 GUI 动作后自动重新截图验证，优先使用帧差门控的 `changed` 结果，否则回退前后截图哈希比对输出 `changed=true/false`；连续 4 次敏感操作画面未变化会触发无进展保护并停止任务，避免无效循环。
 - **计划与清单工具**：`todo_write` 在本地维护任务清单（不修改远程状态）；`exit_plan_mode` 提交计划并触发计划审批弹窗（支持拒绝时附带修改意见）。
 - **可见的控制台操作**：SSH 会话中 Agent 直接在终端控制台输入命令并显示输出，步骤面板标注“控制台”；GUI 会话直接向远程桌面发送键鼠并通过截图验证。
-- **效率与准确率**：只读观察支持短期缓存与节流、重复动作自动跳过；**同一步的多个独立只读 SSH 工具调用会并行执行**（系统状态、进程列表、只读命令、终端观察、SFTP 读取）；上下文自动压缩（长任务先由模型生成交接摘要替换较早历史，再叠加确定性裁剪：最多保留最近 2 张截图、单条工具输出截断、总上下文硬上限约 4.8 万字符），截图默认压缩为 1024 宽 JPEG；系统状态不再返回重复原始输出；普通命令非零退出码（如 grep 无匹配）作为有效观察返回，不计入连续失败阈值；后台命令误把 `nohup` 放在 `cd && nohup ... &` 链尾导致的超时会返回明确修正提示（改用分号分隔并后台重定向）。提示模型信息足够时直接收尾、可选附加动作限次、VNC 不盲猜点击；最大步数可自定义 1–2000 步；长任务每 12 步自动插入一次进度检查提醒，引导模型在已获得答案时立即收尾或聚焦最短路径；Agent 面板默认保留最近 300 个步骤与 500 条日志，避免导出的日志缺失前段步骤。仅受最大步数与超时约束，**不设 Token 预算上限**。风险分类器按命令位置匹配账户修改类命令，`getent passwd` 等只读查询不会被误拦截。
+- **效率与准确率**：只读观察支持短期缓存与节流、重复动作自动跳过；**同一步的多个独立只读 SSH 工具调用会并行执行**（系统状态、进程列表、只读命令、终端观察、SFTP 读取）；上下文自动压缩（长任务先由模型生成交接摘要替换较早历史，再叠加确定性裁剪：最多保留最近 2 张截图、单条工具输出截断、总上下文硬上限约 4.8 万字符），截图默认压缩为 1024 宽 JPEG；系统状态不再返回重复原始输出；普通命令非零退出码（如 grep 无匹配）作为有效观察返回，不计入连续失败阈值；后台命令误把 `nohup` 放在 `cd && nohup ... &` 链尾导致的超时会返回明确修正提示（改用分号分隔并后台重定向）。提示模型信息足够时直接收尾、可选附加动作限次、VNC 不盲猜点击；最大步数可自定义 1–2000 步；长任务每 12 步自动插入一次进度检查提醒，引导模型在已获得答案时立即收尾或聚焦最短路径；Agent 面板默认保留最近 300 个步骤与 500 条日志，避免导出的日志缺失前段步骤。仅受最大步数与超时约束，**不设 Token 预算上限**。风险分类器按命令位置匹配账户修改类命令，`getent passwd` 等只读查询不会被误拦截；另外按语义识别 `credentials / send / delete / close / overwrite` 类动作（如 `gui_chord Alt+F4`、`curl -X POST`、`rm`、覆盖写入等），凭据类动作即使「完全自动」也会强制确认，「必要时询问」下关闭类动作也会确认。提示词会注入当前 SSH 通道来源/主机/用户，并要求 Agent 在执行桌面 GUI 操作前先核对 SSH 主机与画面主机是否一致，遇到“看不到/没打开”类反馈先做端到端一致性检查并在 2 轮内汇报，避免跨主机或 DISPLAY 探测循环。
 - **日志导出**：Agent 面板提供「导出日志」按钮，将任务、步骤计划、执行日志、耗时/Token、权限模式与最终结果导出为 `.log` 文件（导出前同样脱敏）；**设置 → 会话 Agent** 还提供「导出审计日志」，可导出完整 JSONL 审计记录。
 - **大文件与长任务**：默认预算为 30 步 / 15 分钟（不限制 Token 预算，实际用量仅展示），单步工具超时默认 180 秒，单次模型输出上限 4096；系统提示引导大文本优先使用 `sftp_write` 分块写入并用 `sftp_list` / `sftp_read` 验证；后台下载/长任务使用 `nohup ... </dev/null >log 2>&1 &` 重定向三个标准流并短轮询，避免长时间 sleep；单次工具超时只作为本步失败返回给模型重新规划，不会终止整个任务；`ssh_exec` 会按 `timeout_ms`（最大 120 秒）自动放宽外层超时；超过终端行长度限制的超长命令自动回退到独立 exec 通道。
 - **Agent 面板布局**：对话式时间线 + 底部输入区的 XYCode 风格布局——顶部会话标题、权限模式、计划模式标记与导出/设置/新任务；中间滚动展示任务气泡、状态、**任务清单**、步骤计划、执行日志与结果卡片；底部圆角输入框支持 Enter 发送、Shift+Enter 换行，并提供 **计划模式** 切换；计划审批弹窗展示完整计划并支持填写修改意见。

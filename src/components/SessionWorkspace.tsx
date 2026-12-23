@@ -55,11 +55,13 @@ import {
 import { SPECIAL_KEY_ACTIONS, VNC_KEYS, sendChord } from '../lib/vncKeys';
 import { createAgentRdpController, type AgentRdpController } from '../lib/agentRdp';
 import {
+  CHANGE_THRESHOLD,
   buildChord,
   captureCanvasFrame,
   dispatchRemoteClick,
   dispatchRemoteMouseMove,
   dispatchRemoteWheel,
+  thumbnailDiffScore,
   typeTextAsKeys,
 } from '../lib/agentUi';
 import { AgentPanel } from './AgentPanel';
@@ -352,6 +354,7 @@ export function SessionWorkspace({
   const rdpAgentControllerRef = useRef<AgentRdpController | null>(null);
   const rdpIdRef = useRef<string | null>(null);
   const clipboardHistoryRef = useRef<string[]>([]);
+  const agentThumbRef = useRef<string | null>(null);
   const sshTermIdRef = useRef<string | null>(null);
   const sshSizeRef = useRef({ cols: 120, rows: 32 });
   const proxyIdRef = useRef<string | null>(null);
@@ -2069,12 +2072,34 @@ export function SessionWorkspace({
       const annotations = Array.isArray(a.annotations)
         ? a.annotations.filter((it: any) => it && Number.isFinite(Number(it.x)) && Number.isFinite(Number(it.y)) && Number(it.width) > 0 && Number(it.height) > 0)
         : [];
-      const frame = captureCanvasFrame(canvas, 1024, 0.62, {
-        annotations,
-        grid: Boolean(a.grid),
-      });
+      const cleanCapture = annotations.length === 0 && !a.grid;
+      const captureOptions = { annotations, grid: Boolean(a.grid) };
+      let frame = captureCanvasFrame(canvas, 1024, 0.62, captureOptions);
       if (!frame) return fail('无法压缩远程画面');
-      return { success: true, ...frame, capturedAt: Date.now() };
+      const waitMs = Math.max(0, Math.min(5000, Math.round(Number(a.wait_change_ms) || 0)));
+      const prevThumb = agentThumbRef.current;
+      const compareThumb = (candidate: typeof frame) => {
+        if (!candidate || !candidate.thumb || !prevThumb) return { changed: null as boolean | null, diff: null as number | null };
+        const diff = thumbnailDiffScore(prevThumb, candidate.thumb);
+        return { changed: diff == null ? null : diff >= CHANGE_THRESHOLD, diff };
+      };
+      let state = compareThumb(frame);
+      const deadline = Date.now() + waitMs;
+      while (waitMs > 0 && state.changed === false && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        const nextFrame = captureCanvasFrame(canvas, 1024, 0.62, captureOptions);
+        if (nextFrame) {
+          frame = nextFrame;
+          state = compareThumb(frame);
+        }
+      }
+      if (cleanCapture && frame.thumb) agentThumbRef.current = frame.thumb;
+      return {
+        success: true,
+        ...frame,
+        capturedAt: Date.now(),
+        ...(state.changed != null ? { changed: state.changed, diffScore: state.diff } : {}),
+      };
     }
 
     if (tool === 'gui_inspect') {
@@ -2270,6 +2295,29 @@ export function SessionWorkspace({
   const isConnected = session.status === 'connected';
   const foreground = active && documentVisible;
   foregroundRef.current = foreground;
+
+  useEffect(() => {
+    const api = window.lumina && window.lumina.agent;
+    if (!api || typeof api.registerSession !== 'function') return;
+    if (!isConnected) return;
+    Promise.resolve(
+      api.registerSession({
+        id: session.id,
+        connectionId: session.connectionId || null,
+        protocol: session.protocol,
+        host: session.host,
+        port: session.port,
+        name: session.name,
+        width: session.width,
+        height: session.height,
+      })
+    ).catch(() => {});
+    return () => {
+      try {
+        Promise.resolve(api.unregisterSession(session.id)).catch(() => {});
+      } catch {}
+    };
+  }, [isConnected, session.id, session.connectionId, session.protocol, session.host, session.port, session.name, session.width, session.height]);
 
   useEffect(() => {
     if (session.protocol === 'rdp' || !isConnected || !foreground || session.isDemo || !session.connectionId) {

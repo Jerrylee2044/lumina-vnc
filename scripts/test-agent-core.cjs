@@ -1,12 +1,24 @@
 const fs = require('fs');
+const http = require('http');
 const os = require('os');
 const path = require('path');
 const { redactString, redactDeep, truncateText } = require('../electron/agent/redact.cjs');
 const { mapPoint, cssToRemote, remoteToCss, screenshotToRemote } = require('../electron/agent/coords.cjs');
 const { evaluatePolicy, createConfirmBinding, hashAction, isReadOnlyCommand } = require('../electron/agent/policy.cjs');
-const { AgentRuntime, withTimeout, AgentStopError } = require('../electron/agent/runtime.cjs');
+const { AgentRuntime, withTimeout, AgentStopError, buildSystemPrompt, createModelClient } = require('../electron/agent/runtime.cjs');
 const { createAuditLogger } = require('../electron/agent/audit.cjs');
 const { SessionHarness, parseSnapshotData } = require('../electron/agent/harness.cjs');
+const { FrameRing } = require('../electron/agent/frame-ring.cjs');
+const { parseBatch, parseLine, extractJsonStringField } = require('../electron/agent/commands.cjs');
+const { LuminaMcpServer } = require('../electron/agent/mcp-server.cjs');
+const {
+  createLocalDecider,
+  createModelDecider,
+  riskQuestion,
+  stepDoneQuestion,
+  riskScoreFromAnswer,
+  probabilityFromAnswer,
+} = require('../electron/agent/decider.cjs');
 
 const results = [];
 const check = (name, cond, extra = '') => {
@@ -122,12 +134,23 @@ async function main() {
     }
 
     /* ---------------- runtime helpers ---------------- */
-    const makeRuntime = ({ script, handlers = {}, settings = {}, confirm, autoVerify = true, session = {}, timeoutOverrides = {} }) => {
+    const makeRuntime = ({ script, handlers = {}, settings = {}, confirm, autoVerify = true, session = {}, timeoutOverrides = {}, decider = null, stream = false }) => {
       const calls = [];
       const events = [];
       const audits = [];
       const modelCalls = [];
       let scriptIndex = 0;
+      const respondToItem = (item) => ({
+        content: item.content || '',
+        toolCalls: (item.toolCalls || []).map((tc, i) => ({
+          id: tc.id || `call_${scriptIndex}_${i}`,
+          name: tc.name,
+          argumentsRaw: JSON.stringify(tc.args || {}),
+          args: tc.args || {},
+          parseError: tc.parseError || '',
+        })),
+        usage: item.usage || { total_tokens: 20 },
+      });
       const model = {
         async chat(messages, tools, opts) {
           modelCalls.push({ messages: JSON.parse(JSON.stringify(messages)), toolsCount: tools.length, opts: opts && opts.timeoutMs });
@@ -136,19 +159,38 @@ async function main() {
           if (!item) return { content: '完成', toolCalls: [], usage: { total_tokens: 10 } };
           if (typeof item === 'function') return item(messages, opts);
           if (item.throw) throw item.throw;
-          return {
-            content: item.content || '',
-            toolCalls: (item.toolCalls || []).map((tc, i) => ({
-              id: tc.id || `call_${scriptIndex}_${i}`,
-              name: tc.name,
-              argumentsRaw: JSON.stringify(tc.args || {}),
-              args: tc.args || {},
-              parseError: tc.parseError || '',
-            })),
-            usage: item.usage || { total_tokens: 20 },
-          };
+          return respondToItem(item);
         },
       };
+      if (stream) {
+        model.chatStream = async (messages, tools, opts) => {
+          modelCalls.push({ messages: JSON.parse(JSON.stringify(messages)), toolsCount: tools.length, opts: opts && opts.timeoutMs });
+          const item = script[scriptIndex];
+          scriptIndex += 1;
+          if (!item) return { content: '完成', toolCalls: [], usage: { total_tokens: 10 } };
+          if (typeof item === 'function') return item(messages, opts);
+          if (item.throw) throw item.throw;
+          if (item.streamTool) {
+            const st = item.streamTool;
+            const rawArgs = JSON.stringify(st.args || {});
+            const chunks = Array.isArray(st.chunks) && st.chunks.length ? st.chunks : [rawArgs];
+            if (opts && typeof opts.onDelta === 'function') {
+              opts.onDelta({ type: 'tool_call', index: 0, id: st.id || `call_${scriptIndex}_0`, name: st.name, nameDelta: st.name, argumentsDelta: '' });
+              for (const chunk of chunks) {
+                opts.onDelta({ type: 'tool_call', index: 0, id: st.id || `call_${scriptIndex}_0`, name: st.name, nameDelta: '', argumentsDelta: chunk });
+                await new Promise((resolve) => setTimeout(resolve, 5));
+              }
+            }
+            if (typeof st.afterChunks === 'function') await st.afterChunks();
+            return {
+              content: item.content || '',
+              toolCalls: [{ id: st.id || `call_${scriptIndex}_0`, name: st.name, argumentsRaw: rawArgs, args: st.args || {}, parseError: '' }],
+              usage: { total_tokens: 30 },
+            };
+          }
+          return respondToItem(item);
+        };
+      }
       const tools = {
         async execute(name, args, ctx) {
           calls.push({ name, args: JSON.parse(JSON.stringify(args || {})), step: ctx && ctx.step });
@@ -170,6 +212,7 @@ async function main() {
       const runtime = new AgentRuntime({
         taskId: 'task-test',
         modelClient: model,
+        decider,
         tools,
         audit: { append: (entry) => audits.push(entry) },
         emit: (e) => events.push(e),
@@ -1196,6 +1239,453 @@ async function main() {
         'runtime injects a periodic progress check reminder at step 13 without disturbing earlier steps',
         res.status === 'done' && hasReminder && noEarlyReminder,
         JSON.stringify({ status: res.status, hasReminder, noEarlyReminder })
+      );
+    }
+
+    /* ---------------- system prompt: SSH target and host alignment ---------------- */
+    {
+      const prompt = buildSystemPrompt(
+        {
+          protocol: 'vnc',
+          host: 'wx.lilinchun.com',
+          port: 5905,
+          hasSsh: true,
+          ssh: { source: 'monitor', host: 'wx.lilinchun.com', port: 255, user: 'useradmin' },
+        },
+        {}
+      );
+      check(
+        'system prompt injects SSH channel target and host alignment guidance',
+        prompt.includes('资源监控通道') &&
+          prompt.includes('useradmin@wx.lilinchun.com:255') &&
+          prompt.includes('hostname -I; whoami') &&
+          prompt.includes('画面主机') &&
+          prompt.includes('pkill') &&
+          prompt.includes('gui_commands'),
+        prompt.slice(0, 240)
+      );
+    }
+
+    /* ---------------- frame ring & change gate ---------------- */
+    {
+      const ring = new FrameRing({ size: 3, threshold: 1.5, heartbeatMs: 60000 });
+      const base = Buffer.alloc(16, 40).toString('base64');
+      const diff = Buffer.alloc(16, 80).toString('base64');
+      const first = ring.push({ thumb: base, capturedAt: 1000, image: 'data:image/jpeg;base64,A' }, 1000);
+      const same = ring.push({ thumb: base, capturedAt: 1100, image: 'data:image/jpeg;base64,B' }, 1100);
+      const changed = ring.push({ thumb: diff, capturedAt: 1500, image: 'data:image/jpeg;base64,C' }, 1500);
+      check(
+        'frame ring tracks change scores and keeps bounded recent frames',
+        first.changed === true && same.changed === false && same.diffScore === 0 && changed.changed === true && changed.diffScore >= 1.5 && ring.newest().seq === 3 && ring.changedAfter(1200).seq === 3 && ring.latest(10).length === 3,
+        JSON.stringify({ first: first.changed, same: same.diffScore, changed: changed.diffScore, seq: ring.newest().seq })
+      );
+    }
+
+    /* ---------------- fast decider ---------------- */
+    {
+      const local = createLocalDecider();
+      const answers = await local.decide([riskQuestion(5)], { text: 'gui_type: 输入密码并提交发送' });
+      const score = riskScoreFromAnswer(answers.find((a) => a.name === 'risk'), 5);
+      check('local heuristic decider scores risky actions above low-risk observations', score != null && score >= 0.6, String(score));
+
+      const prompts = [];
+      const modelDecider = createModelDecider({
+        chat: async (messages, tools, opts) => {
+          prompts.push({ messages, tools, opts });
+          return { content: '{"answers":{"risk":{"score":4},"step_done":{"probability":0.8}}}', usage: {} };
+        },
+        model: 'fake',
+      });
+      const modelAnswers = await modelDecider.decide([riskQuestion(5), stepDoneQuestion('click ok')], { text: 'click ok' });
+      check(
+        'model decider parses typed JSON answers and normalizes probability/risk scores',
+        prompts.length === 1 &&
+          prompts[0].opts.maxTokens > 0 &&
+          riskScoreFromAnswer(modelAnswers.find((a) => a.name === 'risk'), 5) === 1 &&
+          probabilityFromAnswer(modelAnswers.find((a) => a.name === 'step_done')) === 0.8,
+        JSON.stringify(modelAnswers)
+      );
+
+      const deciderCalls = [];
+      const stubDecider = {
+        name: 'stub-decider',
+        async decide(questions, ctx) {
+          deciderCalls.push({ questions, ctx });
+          return questions.map((q) => {
+            if (q.name === 'risk') return { name: 'risk', kind: 'score', score: 4, backend: 'stub-decider' };
+            if (q.name === 'step_done') return { name: 'step_done', kind: 'predicate', probability: 0.92, backend: 'stub-decider' };
+            return { name: q.name, kind: q.kind, backend: 'stub-decider' };
+          });
+        },
+      };
+      let confirmPayload = null;
+      const run = makeRuntime({
+        script: [
+          { toolCalls: [{ name: 'gui_screenshot', args: {} }] },
+          { toolCalls: [{ name: 'gui_key', args: { key: 'Enter' } }] },
+          { content: '已确认并验证。', toolCalls: [] },
+        ],
+        handlers: {
+          gui_key: () => ({ success: true }),
+          gui_screenshot: (args) =>
+            args._verification
+              ? {
+                  success: true,
+                  image: 'data:image/jpeg;base64,CHANGED',
+                  changed: true,
+                  diffScore: 9.5,
+                  wait_change_ms: args.wait_change_ms,
+                  remoteWidth: 1920,
+                  remoteHeight: 1080,
+                  imageWidth: 1280,
+                  imageHeight: 720,
+                }
+              : { success: true, image: 'data:image/jpeg;base64,AAAA', remoteWidth: 1920, remoteHeight: 1080, imageWidth: 1280, imageHeight: 720 },
+        },
+        settings: { safetyMode: 'full' },
+        session: { protocol: 'vnc' },
+        decider: stubDecider,
+        confirm: async (p) => {
+          confirmPayload = p;
+          return { approved: true, actionHash: p.actionHash };
+        },
+      });
+      const res = await run.runtime.run('按回车并验证');
+      const keyStep = run.events.find((e) => e.type === 'step' && e.tool === 'gui_key' && e.status === 'done');
+      const verifyCall = run.calls.find((c) => c.name === 'gui_screenshot' && c.args._verification);
+      check(
+        'fast decider raises medium-risk actions to confirmation and records semantic verification',
+        res.status === 'done' &&
+          confirmPayload &&
+          confirmPayload.tool === 'gui_key' &&
+          run.audits.some((a) => a.type === 'decider_risk' && a.score === 1 && a.requiresConfirm === true) &&
+          keyStep &&
+          keyStep.verification &&
+          keyStep.verification.semanticDone === 0.92 &&
+          verifyCall &&
+          verifyCall.args.wait_change_ms === 900 &&
+          deciderCalls.some((c) => c.questions.some((q) => q.name === 'step_done') && Array.isArray(c.ctx.images) && c.ctx.images.length === 1),
+        JSON.stringify({ confirm: confirmPayload && confirmPayload.tool, semantic: keyStep && keyStep.verification && keyStep.verification.semanticDone, calls: deciderCalls.length })
+      );
+    }
+
+    /* ---------------- line command grammar and batch execution ---------------- */
+    {
+      const parsed = parseBatch('click 100 200 right x2\ntype "hello\\nworld"\npress ctrl+l\nwait 50\ninspect 10 20 300 400');
+      const bad = parseBatch('click xy\nunknown 1 2');
+      const pressLine = parseLine('press ctrl+shift+t', 0);
+      const tooMany = parseBatch(Array.from({ length: 9 }, (_, i) => `move ${i} ${i}`).join('\n'));
+      check(
+        'line command parser validates GUI commands, quotes, keys and batch limits',
+        parsed.errors.length === 0 &&
+          parsed.count === 5 &&
+          parsed.parsed[0].tool.name === 'gui_click' &&
+          parsed.parsed[0].tool.args.button === 'right' &&
+          parsed.parsed[0].tool.args.clickCount === 2 &&
+          parsed.parsed[1].tool.args.text === 'hello\nworld' &&
+          parsed.parsed[2].tool.name === 'gui_chord' &&
+          parsed.parsed[2].tool.args.keys.join('+') === 'Control+l' && pressLine.args.keys.join('+') === 'Control+Shift+t' &&
+          parsed.parsed[3].tool.name === 'gui_wait' &&
+          parsed.parsed[4].tool.name === 'gui_inspect' &&
+          bad.errors.length === 2 &&
+          pressLine && pressLine.ok &&
+          tooMany.errors.some((e) => e.error.includes('最多')),
+        JSON.stringify({ count: parsed.count, bad: bad.errors.length, many: tooMany.errors.map((e) => e.error) })
+      );
+
+      const batchRun = makeRuntime({
+        script: [
+          { toolCalls: [{ name: 'gui_screenshot', args: {} }] },
+          {
+            toolCalls: [
+              {
+                id: 'call_batch',
+                name: 'gui_commands',
+                args: { commands: 'click 640 360\ntype "hello"\npress ctrl+l\nwait 20' },
+              },
+            ],
+          },
+          { content: '批量 GUI 命令已完成。', toolCalls: [] },
+        ],
+        handlers: {
+          gui_click: () => ({ success: true }),
+          gui_type: () => ({ success: true }),
+          gui_chord: () => ({ success: true }),
+          gui_wait: () => ({ success: true }),
+        },
+        settings: { safetyMode: 'full' },
+        session: { protocol: 'vnc' },
+      });
+      const resBatch = await batchRun.runtime.run('批量操作');
+      const verifyShots = batchRun.calls.filter((c) => c.name === 'gui_screenshot' && c.args._verification);
+      const clickCall = batchRun.calls.find((c) => c.name === 'gui_click');
+      const lastModelCall = batchRun.modelCalls[batchRun.modelCalls.length - 1];
+      const secondModelAssistant = lastModelCall && lastModelCall.messages.find((m) => m.role === 'assistant' && Array.isArray(m.tool_calls) && m.tool_calls.length === 4);
+      const expandedNames = secondModelAssistant ? secondModelAssistant.tool_calls.map((tc) => tc.function.name) : [];
+      check(
+        'gui_commands expands into sequential tool calls, maps coordinates and verifies once after the batch',
+        resBatch.status === 'done' &&
+          clickCall &&
+          clickCall.args.x === 960 &&
+          clickCall.args.y === 540 &&
+          batchRun.calls.some((c) => c.name === 'gui_type' && c.args.text === 'hello') &&
+          batchRun.calls.some((c) => c.name === 'gui_chord' && c.args.keys.join('+') === 'Control+l') &&
+          batchRun.calls.some((c) => c.name === 'gui_wait' && c.args.ms === 20) &&
+          !batchRun.calls.some((c) => c.name === 'gui_commands') &&
+          verifyShots.length === 1 &&
+          expandedNames.length === 4 &&
+          expandedNames[0] === 'gui_click',
+        JSON.stringify({ status: resBatch.status, calls: batchRun.calls.map((c) => c.name), verifyShots: verifyShots.length, expandedNames })
+      );
+
+      const stopRun = makeRuntime({
+        script: [
+          { toolCalls: [{ name: 'gui_screenshot', args: {} }] },
+          { toolCalls: [{ id: 'call_b2', name: 'gui_commands', args: { commands: 'click 100 100\ntype "hello"\npress return' } }] },
+          { content: '已停止。', toolCalls: [] },
+        ],
+        handlers: {
+          gui_click: () => ({ success: true }),
+          gui_type: () => ({ success: false, error: '模拟输入失败' }),
+          gui_chord: () => ({ success: true }),
+          gui_key: () => ({ success: true }),
+        },
+        settings: { safetyMode: 'full' },
+        session: { protocol: 'vnc' },
+      });
+      const resStop = await stopRun.runtime.run('批量失败停止');
+      check(
+        'a failed line stops the rest of the gui_commands batch',
+        resStop.status === 'done' &&
+          stopRun.calls.some((c) => c.name === 'gui_type') &&
+          !stopRun.calls.some((c) => c.name === 'gui_key' || c.name === 'gui_chord') &&
+          stopRun.events.some((e) => e.type === 'step' && e.status === 'error' && String(e.error || '').includes('跳过')),
+        JSON.stringify({ calls: stopRun.calls.map((c) => c.name), steps: stopRun.events.filter((e) => e.type === 'step').map((e) => e.status) })
+      );
+    }
+
+    /* ---------------- model client SSE parsing ---------------- */
+    {
+      let sseRequests = 0;
+      const sseServer = http.createServer((req, res) => {
+        let body = '';
+        req.on('data', (chunk) => {
+          body += chunk.toString('utf8');
+        });
+        req.on('end', () => {
+          const parsed = JSON.parse(body || '{}');
+          sseRequests += 1;
+          if (parsed.stream === true && sseRequests === 1) {
+            res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+            const events = [
+              { choices: [{ delta: { content: '好的' } }] },
+              { choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_sse', type: 'function', function: { name: 'gui_com', arguments: '{"commands":"cli' } }] } }] },
+              { choices: [{ delta: { tool_calls: [{ index: 0, function: { name: 'mands', arguments: 'ck 1 2\\nwait 1"}' } }] } }] },
+              { choices: [{ delta: {}, finish_reason: 'tool_calls' }], usage: { total_tokens: 42 } },
+            ];
+            for (const evt of events) res.write(`data: ${JSON.stringify(evt)}\n\n`);
+            res.write('data: [DONE]\n\n');
+            res.end();
+            return;
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              choices: [{ message: { role: 'assistant', content: '普通响应', tool_calls: [{ id: 'call_json', type: 'function', function: { name: 'gui_click', arguments: '{"x":1,"y":2}' } }] } }],
+              usage: { total_tokens: 12 },
+            })
+          );
+        });
+      });
+      await new Promise((resolve) => sseServer.listen(0, '127.0.0.1', resolve));
+      const port = sseServer.address().port;
+      const client = createModelClient({ baseUrl: `http://127.0.0.1:${port}/v1`, model: 'mock', apiKey: 'k' });
+      const deltas = [];
+      const streamed = await client.chatStream([{ role: 'user', content: 'hi' }], [], { onDelta: (d) => deltas.push(d), timeoutMs: 10000 });
+      const fallback = await client.chatStream([{ role: 'user', content: 'hi' }], [], { timeoutMs: 10000 });
+      sseServer.close();
+      check(
+        'model client parses SSE content/tool-call deltas and falls back to non-streaming JSON responses',
+        streamed.content === '好的' &&
+          streamed.toolCalls.length === 1 &&
+          streamed.toolCalls[0].id === 'call_sse' &&
+          streamed.toolCalls[0].name === 'gui_commands' &&
+          streamed.toolCalls[0].args && streamed.toolCalls[0].args.commands === 'click 1 2\nwait 1' &&
+          streamed.usage && streamed.usage.total_tokens === 42 &&
+          deltas.some((d) => d.type === 'content') &&
+          deltas.some((d) => d.type === 'tool_call' && d.argumentsDelta) &&
+          fallback.content === '普通响应' &&
+          fallback.toolCalls.length === 1 &&
+          fallback.toolCalls[0].args.x === 1,
+        JSON.stringify({ streamed: streamed.toolCalls.map((t) => ({ name: t.name, args: t.args })), deltas: deltas.length })
+      );
+    }
+
+    /* ---------------- streaming gui_commands ---------------- */
+    {
+      const rawArgs = JSON.stringify({ commands: 'click 640 360\ntype "hello"\nwait 5' });
+      const partial = extractJsonStringField(rawArgs.slice(0, 28), 'commands');
+      const full = extractJsonStringField(rawArgs, 'commands');
+      check(
+        'incremental JSON string extractor decodes partial command arguments and line breaks',
+        partial && partial.complete === false && rawArgs.startsWith('{"commands":"click 640 360') && partial.text.startsWith('click') &&
+          full && full.complete === true && full.text === 'click 640 360\ntype "hello"\nwait 5',
+        JSON.stringify({ partial: partial && partial.text, full: full && full.text })
+      );
+
+      const timeline = [];
+      const streamRun = makeRuntime({
+        script: [
+          { toolCalls: [{ name: 'gui_screenshot', args: {} }] },
+          {
+            streamTool: {
+              id: 'call_stream_batch',
+              name: 'gui_commands',
+              args: { commands: 'click 640 360\ntype "hello"\nwait 5' },
+              chunks: ['{"comm', 'ands":"cli', 'ck 640 360\\ntyp', 'e \\"hel', 'lo\\"\\nwait 5"}'],
+              afterChunks: async () => {
+                await new Promise((resolve) => setTimeout(resolve, 25));
+                timeline.push('stream-end');
+              },
+            },
+          },
+          { content: '流式执行完成。', toolCalls: [] },
+        ],
+        handlers: {
+          gui_click: () => {
+            timeline.push('click');
+            return { success: true };
+          },
+          gui_type: () => {
+            timeline.push('type');
+            return { success: true };
+          },
+          gui_wait: () => {
+            timeline.push('wait');
+            return { success: true };
+          },
+        },
+        settings: { safetyMode: 'full' },
+        session: { protocol: 'vnc' },
+        stream: true,
+      });
+      const resStream = await streamRun.runtime.run('流式批量操作');
+      const verifyShots = streamRun.calls.filter((c) => c.name === 'gui_screenshot' && c.args._verification);
+      const lastModelCall = streamRun.modelCalls[streamRun.modelCalls.length - 1];
+      const expandedAssistant = lastModelCall && lastModelCall.messages.find((m) => m.role === 'assistant' && Array.isArray(m.tool_calls) && m.tool_calls.length >= 3);
+      const expandedNames = expandedAssistant ? expandedAssistant.tool_calls.map((tc) => tc.function.name) : [];
+      const clickAudits = streamRun.audits.filter((a) => a.type === 'tool_call' && a.tool === 'gui_click');
+      check(
+        'SSE-streamed gui_commands lines execute while the model is still writing and are not re-executed',
+        resStream.status === 'done' &&
+          timeline.indexOf('click') >= 0 &&
+          timeline.indexOf('click') < timeline.indexOf('stream-end') &&
+          timeline.indexOf('type') >= 0 &&
+          streamRun.calls.filter((c) => c.name === 'gui_click').length === 1 &&
+          streamRun.calls.filter((c) => c.name === 'gui_type').length === 1 &&
+          streamRun.calls.filter((c) => c.name === 'gui_wait').length === 1 &&
+          clickAudits.length === 1 &&
+          verifyShots.length === 1 &&
+          expandedNames.join(',') === 'gui_click,gui_type,gui_wait',
+        JSON.stringify({ status: resStream.status, timeline, clicks: streamRun.calls.filter((c) => c.name === 'gui_click').length, verifyShots: verifyShots.length, expandedNames, clickAudits: clickAudits.length })
+      );
+    }
+
+    /* ---------------- safety categories ---------------- */
+    {
+      const fullCred = evaluatePolicy('gui_type', { text: 'password' }, { safetyMode: 'full', localRoots: [tmpDir] });
+      const chordClose = evaluatePolicy('gui_chord', { keys: ['Alt', 'F4'] }, { safetyMode: 'full', localRoots: [tmpDir] });
+      const necessaryClose = evaluatePolicy('gui_chord', { keys: ['Alt', 'F4'] }, { safetyMode: 'necessary', localRoots: [tmpDir] });
+      const sendExec = evaluatePolicy('ssh_exec', { command: 'curl -X POST http://example.test/pay' }, { safetyMode: 'necessary', localRoots: [tmpDir] });
+      const deleteExec = evaluatePolicy('ssh_exec', { command: 'rm /tmp/demo.txt' }, { safetyMode: 'necessary', localRoots: [tmpDir] });
+      check(
+        'policy classifies credentials, send, delete and close actions and always asks for credentials',
+        fullCred.requiresConfirm === true &&
+          fullCred.categories.includes('credentials') &&
+          chordClose.categories.includes('close') &&
+          necessaryClose.requiresConfirm === true &&
+          sendExec.categories.includes('send') &&
+          sendExec.requiresConfirm === true &&
+          deleteExec.categories.includes('delete'),
+        JSON.stringify({ cred: fullCred.categories, close: chordClose.categories, send: sendExec.categories, del: deleteExec.categories })
+      );
+    }
+
+    /* ---------------- local MCP server ---------------- */
+    {
+      let startedTask = null;
+      const fakeManager = {
+        sessions: [
+          { id: 'sess-1', name: 'demo', protocol: 'vnc', connectionId: 'conn-1', host: '127.0.0.1', port: 5900, width: 1024, height: 768 },
+        ],
+        activeSessions() {
+          return this.sessions;
+        },
+        status(sessionId) {
+          return { running: false, taskId: null, sessionId };
+        },
+        async start(options) {
+          startedTask = options;
+          return { ok: true, taskId: 'task-mcp-1' };
+        },
+        cancel(sessionId) {
+          return { canceled: true, sessionId };
+        },
+        lastState() {
+          return { status: 'done', result: 'ok', steps: 2 };
+        },
+        async observe(sessionId) {
+          return {
+            success: true,
+            sessionId,
+            image: 'data:image/jpeg;base64,QUJD',
+            remoteWidth: 1024,
+            remoteHeight: 768,
+            imageWidth: 1024,
+            imageHeight: 768,
+            format: 'jpeg',
+            capturedAt: 123,
+          };
+        },
+      };
+      const server = new LuminaMcpServer({ agentManager: fakeManager, dataDir: tmpDir, port: 0 });
+      const info = await server.start();
+      const rpc = async (method, params, token = info.token) => {
+        const res = await fetch(info.url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+        });
+        return { status: res.status, json: await res.json().catch(() => null) };
+      };
+      const unauthorized = await rpc('tools/list', {}, 'wrong-token');
+      const init = await rpc('initialize', { protocolVersion: '2025-03-26' });
+      const listed = await rpc('tools/list', {});
+      const sessionsCall = await rpc('tools/call', { name: 'lumina_sessions', arguments: {} });
+      const taskCall = await rpc('tools/call', { name: 'lumina_run_task', arguments: { session_id: 'sess-1', task: '查看画面', safety_mode: 'full' } });
+      const statusCall = await rpc('tools/call', { name: 'lumina_task_status', arguments: { session_id: 'sess-1' } });
+      const observeCall = await rpc('tools/call', { name: 'lumina_observe', arguments: { session_id: 'sess-1' } });
+      const stopCall = await rpc('tools/call', { name: 'lumina_stop', arguments: { session_id: 'sess-1' } });
+      const toolNames = listed.json && listed.json.result ? listed.json.result.tools.map((t) => t.name) : [];
+      const sessionsPayload = sessionsCall.json ? JSON.parse(sessionsCall.json.result.content[0].text) : {};
+      const observeContent = observeCall.json ? observeCall.json.result.content : [];
+      const infoWritten = fs.existsSync(info.infoPath);
+      server.stop();
+      check(
+        'local MCP server enforces bearer auth and exposes session/task/observe tools over streamable HTTP',
+        unauthorized.status === 401 &&
+          init.json &&
+          init.json.result.serverInfo.name === 'lumina-vnc' &&
+          ['lumina_sessions', 'lumina_run_task', 'lumina_task_status', 'lumina_stop', 'lumina_observe'].every((n) => toolNames.includes(n)) &&
+          sessionsPayload.sessions && sessionsPayload.sessions[0].id === 'sess-1' &&
+          startedTask && startedTask.sessionId === 'sess-1' && startedTask.task === '查看画面' &&
+          JSON.parse(taskCall.json.result.content[0].text).taskId === 'task-mcp-1' &&
+          JSON.parse(statusCall.json.result.content[0].text).lastState.result === 'ok' &&
+          observeContent.some((c) => c.type === 'image' && c.mimeType === 'image/jpeg' && c.data === 'QUJD') &&
+          JSON.parse(stopCall.json.result.content[0].text).canceled === true &&
+          infoWritten &&
+          !fs.existsSync(info.infoPath),
+        JSON.stringify({ unauthorized: unauthorized.status, tools: toolNames, started: startedTask && startedTask.task, observe: observeContent.map((c) => c.type), infoWritten })
       );
     }
 

@@ -3,6 +3,9 @@ const { redactString, redactDeep, truncateText } = require('./redact.cjs');
 const { evaluatePolicy, createConfirmBinding, summarizeAction, normalizeSafetyMode, isPlanModeAllowed } = require('./policy.cjs');
 const { screenshotToRemote } = require('./coords.cjs');
 const { openAiTools, toolNames } = require('./tools.cjs');
+const { FrameRing } = require('./frame-ring.cjs');
+const { riskQuestion, stepDoneQuestion, riskScoreFromAnswer, probabilityFromAnswer } = require('./decider.cjs');
+const { parseBatch, parseLine, toToolCommand, extractJsonStringField } = require('./commands.cjs');
 
 class AgentStopError extends Error {
   constructor(message, code = 'stopped') {
@@ -61,14 +64,19 @@ function buildSystemPrompt(session, settings = {}) {
   const protocol = String(session.protocol || 'vnc').toUpperCase();
   const resolution =
     session.width && session.height ? `${session.width}x${session.height}` : '未知（请先观察）';
+  const ssh = session.ssh && session.ssh.host ? session.ssh : null;
+  const sshLabel = ssh
+    ? `${ssh.source === 'monitor' ? '资源监控通道' : 'SSH 访问通道'}，目标 ${ssh.user || '?'}@${ssh.host}${ssh.port ? `:${ssh.port}` : ''}`
+    : '';
   return [
     '你是 Lumina 远程会话 Agent，负责在用户的远程主机/桌面上完成明确的任务。',
     '工作方式：先观察，再计划，执行后必须基于真实的新观察验证结果，绝不能假定操作成功。',
     '效率原则：优先使用结构化通道（SSH 命令、SFTP、UI Automation、本地 OCR），GUI 点击仅作兜底与验证；只读观察可以合并、并行，但不要重复相同的观察或动作。',
+    '远程桌面 GUI 操作优先使用 gui_commands 工具：在 commands 中写 2–6 行命令（一行一条、按顺序立即执行，坐标使用最近截图的图像像素坐标），可用命令：move X Y；click X Y [left|right|middle] [xN]；double X Y；scroll X Y DX DY；type "text"；press KEY[+KEY]（如 press ctrl+l、press return）；inspect X Y W H；screenshot；wait MS。执行后系统会自动截图验证；坐标操作前仍须先截图。ssh/sftp 命令不要放进 gui_commands，继续使用 ssh_exec / sftp_*。',
     `当前会话协议：${protocol}；目标：${session.host || ''}${session.port ? `:${session.port}` : ''}；初始分辨率：${resolution}。`,
     protocol === 'SSH'
       ? 'SSH 命令会在用户面前可见的交互式控制台（终端）中输入并执行，请直接用终端工具操作并观察结果，保持命令清晰可读。'
-      : `GUI 操作会直接发送到用户正在观看的远程桌面，请等待截图验证后再继续。${session.hasSsh ? '本会话同时配置了 SSH 通道，可用 ssh_exec / sftp_* 辅助检查文件与进程；图形界面操作优先使用 ui_snapshot 的引用或网格截图，避免盲猜坐标。' : ''}`, 
+      : `GUI 操作会直接发送到用户正在观看的远程桌面（${session.host || ''}${session.port ? `:${session.port}` : ''}），请等待截图验证后再继续。${session.hasSsh ? `本会话的 SSH 通道来自${sshLabel || '独立配置'}，ssh_exec / sftp_* / open_remote_directory 都在该 SSH 主机上执行；不保证它与画面主机是同一台机器，也不要默认它与截图里的登录用户一致。图形界面操作优先使用 ui_snapshot 的引用或网格截图，避免盲猜坐标。` : ''}`,
     'GUI 坐标规则：调用 gui_screenshot 获取画面后，gui_click / gui_move / gui_scroll 的 x、y 使用最近一张截图的图像像素坐标（0..imageWidth, 0..imageHeight），系统会自动换算为远程分辨率。执行坐标动作前必须先截图。',
     'Harness 识别与控制流程：Windows RDP 优先调用 ui_snapshot 获取 UI Automation 元素引用（@eN）与带标注截图，再用 ui_click / ui_fill / ui_toggle / ui_select / ui_expand 按引用操作；查找文字用 locate_text（@tN）；等待加载、弹窗或文本出现用 ui_wait（text/stable/change/element/time）；看不清细节用 gui_inspect（可传 ref 或区域）放大查看。其他协议先 ui_snapshot 获取带坐标网格的截图，再用 gui_click 坐标操作。每次动作后系统会自动截图验证并给出 changed=true/false；若 changed=false 不要假定成功，应重新观察或调整策略。',
     '安全原则：不尝试提权，不修改系统安全配置，不读取或泄露凭据、私钥、令牌；删除、格式化、关机等高风险动作会被拦截。需要确认时等待用户决定，被拒绝后应重新规划或结束。',
@@ -82,7 +90,10 @@ function buildSystemPrompt(session, settings = {}) {
     '长耗时任务（下载大文件、sha256sum/md5sum 校验、安装、构建、压缩解压等）：不要把耗时命令放在前台等待。后台启动时务必重定向三个标准流并输出进程号，例如 `cd /路径; nohup <命令> </dev/null >/路径/task.log 2>&1 & echo $!`（用分号分隔 cd 与 nohup，不要用 `cd ... && nohup ... &`，否则后台子 shell 会持有 SSH 通道导致误超时），然后使用短命令（`ps -p <PID>`、`tail -n 20 日志`、`ls -l`）配合不超过 10 秒的短 sleep 轮询进度；不要执行超过 30 秒的 sleep 或超长前台命令。若某条命令确实需要更长时间，可设置 timeout_ms（最大 120000）；单次工具超时会返回失败结果，你可以继续观察后重新规划，不需要放弃任务。',
     '任务收尾原则：如果用户的问题只需要信息（例如“下载到哪个路径”），一旦从已观察结果中获得确切答案就立即给出最终回答并结束，不要把“顺便打开目录”等可选的附加动作做成无限尝试；附加动作最多尝试 2–3 次，失败后明确告知用户已获得的答案与未完成的可选动作。',
     '打开远程目录：当用户要求“打开目录/打开文件夹/打开所在位置”且本会话配置了 SSH 通道时，直接调用 open_remote_directory(path) 一次完成（自动探测桌面会话的 DISPLAY/DBUS/XAUTHORITY 并调用文件管理器或 xdg-open）；不要用 ssh_exec 反复手工探测 X11、窗口管理器、nemo/nautilus 或 display。若返回失败，最多更换目标路径重试 1 次，然后把目录路径与失败原因告知用户，不要陷入多轮探测循环。',
+    `主机一致性：首次通过 SSH 操作桌面/GUI（例如打开目录、启动图形程序）前，先用一步 ssh_exec 执行 hostname; hostname -I; whoami，并与画面中可见的登录用户/主机名对照；若 SSH 主机、用户或 DISPLAY 与画面不一致，直接告诉用户“SSH 通道落在哪里、画面来自哪里、在 SSH 主机上开的窗口用户看不到”，给出修改 SSH 通道配置或改用 GUI 通道操作的建议，不要继续扫 :0..:10 DISPLAY、反复列进程或尝试 xdg-open/xmessage 探针。${sshLabel ? `当前 SSH 通道：${sshLabel}；画面目标：${session.host || '?'}${session.port ? `:${session.port}` : ''}。` : ''}`,
+    '反馈类排查：用户说“看不到/没打开/没生效”时，先用 1–2 步做端到端一致性检查（操作落在哪台主机/哪个用户/哪个 DISPLAY，画面来自哪台主机/哪个用户），确认环节即可；不要把 :0..:10 逐个探测、xwininfo/wmctrl/xrandr/进程列表反复轮询。同类探测最多 2 轮，之后必须汇报结论与剩余不确定项，或者在可见画面上改用 GUI 工具直接操作。',
     '避免盲目循环：每 3–5 步回顾整体目标与已有证据；VNC 或没有 UI Automation/OCR 引用的画面不要连续盲猜坐标点击，优先使用截图确认、SSH 命令或直接汇报；不要反复执行雷同的探测命令。',
+    '清理自己启动的进程（xmessage、xdg-open 等）时，不要用会匹配自身命令行的 pkill -f "<模式>"（命令行里出现同样字面量会让 shell 杀掉自己，表现为“命令执行结束但未返回退出码”）；先用 pgrep -af 拿到 PID 再 kill <PID>，或用 pkill -f "[x]message ..." 这种方括号写法。',
     '若证据不足或工具失败，说明原因并重新观察后再尝试；连续失败或任务无法完成时如实汇报。',
     '最终回答使用简洁的中文，说明已完成什么、验证证据与任何未完成的部分。',
     settings.agentVision === false ? '当前未启用视觉截图输入，请依赖结构化工具。' : '',
@@ -246,7 +257,7 @@ function createModelClient({ baseUrl, model, apiKey, fetchImpl, maxTokens = 2048
     if (/\/chat\/completions$/i.test(raw)) return raw;
     return `${raw}/chat/completions`;
   }
-  async function chat(messages, tools, { signal, timeoutMs: perCallTimeout } = {}) {
+  async function chat(messages, tools, { signal, timeoutMs: perCallTimeout, maxTokens: perCallMaxTokens } = {}) {
     if (!String(model || '').trim()) throw new Error('尚未配置 Agent 模型名称');
     const controller = new AbortController();
     let timedOut = false;
@@ -265,7 +276,7 @@ function createModelClient({ baseUrl, model, apiKey, fetchImpl, maxTokens = 2048
         model: String(model).trim(),
         messages,
         temperature,
-        max_tokens: maxTokens,
+        max_tokens: Number(perCallMaxTokens) > 0 ? Math.max(16, Math.round(Number(perCallMaxTokens))) : maxTokens,
       };
       if (Array.isArray(tools) && tools.length) {
         body.tools = tools;
@@ -341,7 +352,190 @@ function createModelClient({ baseUrl, model, apiKey, fetchImpl, maxTokens = 2048
       if (signal) signal.removeEventListener('abort', onAbort);
     }
   }
-  return { chat };
+  function buildToolCallFromRaw(tc) {
+    const fn = tc && tc.function ? tc.function : {};
+    const rawArgs = typeof fn.arguments === 'string' ? fn.arguments : JSON.stringify(fn.arguments || {});
+    let parsedArgs = null;
+    let parseError = '';
+    if (rawArgs && rawArgs.trim()) {
+      try {
+        const parsed = JSON.parse(rawArgs);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) parseError = '工具参数必须是 JSON 对象';
+        else parsedArgs = parsed;
+      } catch (err) {
+        parseError = `工具参数 JSON 解析失败：${err.message}`;
+      }
+    } else {
+      parsedArgs = {};
+    }
+    return {
+      id: tc && tc.id ? String(tc.id) : `call_${crypto.randomUUID().slice(0, 8)}`,
+      name: String(fn.name || ''),
+      argumentsRaw: rawArgs,
+      args: parsedArgs,
+      parseError,
+    };
+  }
+
+  async function chatStream(messages, tools, { signal, timeoutMs: perCallTimeout, maxTokens: perCallMaxTokens, onDelta } = {}) {
+    if (!String(model || '').trim()) throw new Error('尚未配置 Agent 模型名称');
+    const controller = new AbortController();
+    let timedOut = false;
+    const onAbort = () => controller.abort();
+    if (signal) {
+      if (signal.aborted) throw new AgentCancelledError();
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    const limit = Math.max(5000, Number(perCallTimeout) || Number(timeoutMs) || 90000);
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, limit);
+    try {
+      const body = {
+        model: String(model).trim(),
+        messages,
+        temperature,
+        max_tokens: Number(perCallMaxTokens) > 0 ? Math.max(16, Math.round(Number(perCallMaxTokens))) : maxTokens,
+        stream: true,
+      };
+      if (Array.isArray(tools) && tools.length) {
+        body.tools = tools;
+        body.tool_choice = 'auto';
+      }
+      const headers = { 'Content-Type': 'application/json' };
+      if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+      const res = await doFetch(endpoint(), {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        const text = await res.text();
+        const detail = truncateText(redactString(text), 400).text;
+        throw new AgentStopError(`模型服务返回错误（HTTP ${res.status}）：${detail || res.statusText}`, 'model_error');
+      }
+      const contentType = String(res.headers && typeof res.headers.get === 'function' ? res.headers.get('content-type') : '').toLowerCase();
+      if (!res.body || !contentType.includes('text/event-stream') || typeof res.body.getReader !== 'function') {
+        const text = await res.text();
+        let json;
+        try {
+          json = JSON.parse(text);
+        } catch {
+          throw new AgentStopError('模型服务返回了无法解析的响应', 'model_error');
+        }
+        const choice = json && Array.isArray(json.choices) ? json.choices[0] : null;
+        const message = choice && choice.message ? choice.message : null;
+        if (!message) throw new AgentStopError('模型服务响应缺少 message 字段', 'model_error');
+        let content = '';
+        if (typeof message.content === 'string') content = message.content;
+        else if (Array.isArray(message.content)) {
+          content = message.content
+            .map((part) => (part && typeof part.text === 'string' ? part.text : ''))
+            .filter(Boolean)
+            .join('\n');
+        }
+        const toolCalls = Array.isArray(message.tool_calls)
+          ? message.tool_calls.map((tc) => buildToolCallFromRaw(tc))
+          : [];
+        const usage = json.usage && typeof json.usage === 'object' ? json.usage : null;
+        return { content, toolCalls, usage, rawMessage: message };
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let content = '';
+      const toolMap = new Map();
+      let usage = null;
+      const emit = (delta) => {
+        try {
+          if (typeof onDelta === 'function') onDelta(delta);
+        } catch {}
+      };
+      const handleEvent = (data) => {
+        const trimmed = String(data || '').trim();
+        if (!trimmed || trimmed === '[DONE]') return;
+        let json;
+        try {
+          json = JSON.parse(trimmed);
+        } catch {
+          return;
+        }
+        if (json && json.usage && typeof json.usage === 'object') usage = json.usage;
+        const choice = json && Array.isArray(json.choices) ? json.choices[0] : null;
+        const delta = choice && choice.delta ? choice.delta : null;
+        if (!delta) return;
+        if (typeof delta.content === 'string' && delta.content) {
+          content += delta.content;
+          emit({ type: 'content', text: delta.content });
+        }
+        if (Array.isArray(delta.tool_calls)) {
+          for (const tc of delta.tool_calls) {
+            const index = Number.isInteger(tc && tc.index) ? tc.index : 0;
+            let entry = toolMap.get(index);
+            if (!entry) {
+              entry = { index, id: '', name: '', argumentsRaw: '' };
+              toolMap.set(index, entry);
+            }
+            if (tc.id) entry.id = String(tc.id);
+            const fn = tc.function || {};
+            const nameDelta = typeof fn.name === 'string' ? fn.name : '';
+            if (nameDelta) entry.name += nameDelta;
+            const argsDelta = typeof fn.arguments === 'string' ? fn.arguments : '';
+            if (argsDelta) entry.argumentsRaw += argsDelta;
+            emit({
+              type: 'tool_call',
+              index,
+              id: entry.id,
+              name: entry.name,
+              nameDelta,
+              argumentsDelta: argsDelta,
+            });
+          }
+        }
+      };
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let nl;
+        while ((nl = buffer.indexOf('\n')) >= 0) {
+          let line = buffer.slice(0, nl);
+          buffer = buffer.slice(nl + 1);
+          if (line.endsWith('\r')) line = line.slice(0, -1);
+          if (!line.startsWith('data:')) continue;
+          handleEvent(line.slice(5));
+        }
+      }
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        for (const line of buffer.split(/\r?\n/)) {
+          if (line.startsWith('data:')) handleEvent(line.slice(5));
+        }
+      }
+      const toolCalls = [...toolMap.values()]
+        .sort((a, b) => a.index - b.index)
+        .map((entry) =>
+          buildToolCallFromRaw({
+            id: entry.id,
+            function: { name: entry.name, arguments: entry.argumentsRaw },
+          })
+        );
+      return { content, toolCalls, usage, rawMessage: null };
+    } catch (err) {
+      if (err instanceof AgentCancelledError) throw err;
+      if (err instanceof AgentStopError) throw err;
+      if (timedOut) throw new AgentStopError(`模型请求超时（${Math.round(limit / 1000)} 秒）`, 'model_timeout');
+      if (signal && signal.aborted) throw new AgentCancelledError();
+      throw new AgentStopError(`模型请求失败：${redactString(err && err.message ? err.message : String(err))}`, 'model_error');
+    } finally {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onAbort);
+    }
+  }
+
+  return { chat, chatStream };
 }
 
 const ACT_TOOL_RE = /^(gui_click|gui_move|gui_scroll|gui_type|gui_key|gui_chord|gui_clipboard_set|sftp_write|sftp_upload|sftp_download|ssh_exec|ui_click|ui_fill|ui_toggle|ui_select|ui_expand|ui_focus_window)$/;
@@ -356,6 +550,8 @@ class AgentRuntime {
     this.audit = deps.audit || { append: () => {} };
     this.emit = typeof deps.emit === 'function' ? deps.emit : () => {};
     this.confirm = typeof deps.confirm === 'function' ? deps.confirm : async () => ({ approved: false });
+    this.decider = deps.decider && typeof deps.decider.decide === 'function' ? deps.decider : null;
+    this.deciderThreshold = Number(deps.deciderThreshold) > 0 ? Number(deps.deciderThreshold) : 0.6;
     this.settings = deps.settings || {};
     this.session = deps.session || {};
     this.taskId = deps.taskId || crypto.randomUUID();
@@ -419,6 +615,21 @@ class AgentRuntime {
 
   _log(level, message, extra = {}) {
     this._emit({ type: 'log', level, message: redactString(String(message), this.secrets), ...extra });
+  }
+
+  async _decide(questions, { text = '', images = [], state = null, signal } = {}) {
+    if (!this.decider) return null;
+    try {
+      const answers = await withAbort(
+        Promise.resolve().then(() => this.decider.decide(questions, { text, images, state, signal })),
+        signal
+      );
+      return Array.isArray(answers) ? answers : null;
+    } catch (err) {
+      if (err instanceof AgentCancelledError || (signal && signal.aborted)) throw err;
+      this._log('warn', `快决策调用失败：${redactString(err && err.message ? err.message : String(err), this.secrets)}`);
+      return null;
+    }
   }
 
   async _summarizeContext(messages, { signal, stepCount, todos = [] }) {
@@ -544,6 +755,193 @@ class AgentRuntime {
     };
   }
 
+  async _authorizeCall(call, execArgs, { stepCount, signal }) {
+    let decision = null;
+    let result = null;
+              decision = evaluatePolicy(call.name, execArgs, {
+                safetyMode: this.safetyMode,
+                localRoots: this.settings.localRoots,
+                permissionRules: this.permissionRules,
+              });
+              this._audit({
+                type: 'tool_call',
+                step: stepCount,
+                tool: call.name,
+                args: decision.args,
+                risk: decision.risk,
+                summary: decision.summary,
+                actionHash: decision.actionHash,
+                rule: decision.rule || undefined,
+              });
+              if (decision.allowed && !decision.blocked && !decision.requiresConfirm && this.decider && decision.risk !== 'read' && decision.risk !== 'low') {
+                const answers = await this._decide([riskQuestion(5)], {
+                  text: `${call.name}: ${decision.summary}`,
+                  state: { tool: call.name, risk: decision.risk, summary: decision.summary },
+                  signal,
+                });
+                const riskAnswer = answers ? answers.find((a) => a && a.name === 'risk') : null;
+                const deciderRisk = riskScoreFromAnswer(riskAnswer, 5);
+                if (deciderRisk != null) {
+                  decision.deciderRisk = deciderRisk;
+                  decision.deciderBackend = riskAnswer && riskAnswer.backend ? riskAnswer.backend : this.decider.name || '';
+                  if (deciderRisk >= this.deciderThreshold && !decision.requiresConfirm) {
+                    decision.requiresConfirm = true;
+                    decision.risk = decision.risk === 'medium' ? 'high' : 'medium';
+                    decision.reason = `快决策模型评估风险为 ${(deciderRisk * 100).toFixed(0)}%，需要确认`;
+                  }
+                  this._audit({
+                    type: 'decider_risk',
+                    step: stepCount,
+                    tool: call.name,
+                    summary: decision.summary,
+                    score: deciderRisk,
+                    requiresConfirm: decision.requiresConfirm,
+                    backend: decision.deciderBackend,
+                  });
+                }
+              }
+              if (!decision.allowed) {
+                result = {
+                  success: false,
+                  blocked: true,
+                  risk: decision.risk,
+                  error: decision.blocked ? `安全策略已拦截：${decision.reason}` : `安全策略拒绝：${decision.reason}`,
+                };
+                this._log('warn', `安全策略${decision.blocked ? '拦截' : '拒绝'}：${decision.summary}（${decision.reason}）`, { step: stepCount, tool: call.name });
+              } else if (this.planMode && call.name !== 'exit_plan_mode' && !isPlanModeAllowed(call.name, execArgs)) {
+                result = {
+                  success: false,
+                  blocked: true,
+                  planMode: true,
+                  risk: decision.risk,
+                  error: '计划模式仅允许只读观察；请先调用 exit_plan_mode 提交执行计划并等待用户批准',
+                };
+                this._log('warn', `计划模式阻止非只读操作：${decision.summary}（仅允许只读观察）`, { step: stepCount, tool: call.name });
+                this._audit({
+                  type: 'plan_mode_blocked',
+                  step: stepCount,
+                  tool: call.name,
+                  summary: decision.summary,
+                });
+              } else if (decision.requiresConfirm) {
+                const binding = createConfirmBinding(call.name, execArgs);
+                const confirmId = `cfm_${crypto.randomUUID()}`;
+                this._emit({
+                  type: 'confirm_pending',
+                  step: stepCount,
+                  tool: call.name,
+                  title: decision.summary,
+                  risk: decision.risk,
+                });
+                this._log('info', `等待用户确认：${decision.summary}`, { step: stepCount, tool: call.name });
+                this._audit({
+                  type: 'confirm_request',
+                  step: stepCount,
+                  confirmId,
+                  tool: call.name,
+                  summary: decision.summary,
+                  actionHash: binding.actionHash,
+                  risk: decision.risk,
+                });
+                let confirmResult;
+                try {
+                  confirmResult = await withAbort(
+                    this.confirm(
+                      {
+                        taskId: this.taskId,
+                        confirmId,
+                        step: stepCount,
+                        tool: call.name,
+                        title: decision.summary,
+                        summary: decision.summary,
+                        args: decision.args,
+                        risk: decision.risk,
+                        reason: decision.reason,
+                        actionHash: binding.actionHash,
+                      },
+                      { signal }
+                    ),
+                    signal
+                  );
+                } catch (err) {
+                  if (err instanceof AgentCancelledError || this._cancelled || signal.aborted) throw new AgentCancelledError();
+                  confirmResult = { approved: false, error: err && err.message ? err.message : '确认失败' };
+                }
+                const approved = Boolean(confirmResult && confirmResult.approved);
+                this._audit({
+                  type: 'confirm_result',
+                  step: stepCount,
+                  confirmId,
+                  approved,
+                  actionHash: binding.actionHash,
+                  returnedHash: confirmResult && confirmResult.actionHash ? confirmResult.actionHash : null,
+                });
+                if (!approved) {
+                  result = { success: false, denied: true, error: '用户拒绝了该操作，请重新规划或结束任务' };
+                  this._log('warn', `用户拒绝了操作：${decision.summary}`, { step: stepCount, tool: call.name });
+                } else {
+                  const returnedHash = confirmResult && confirmResult.actionHash;
+                  const bindingIntact = binding.verify(call.name, execArgs) && binding.verify(binding.action.tool, binding.action.args);
+                  if (!bindingIntact || (returnedHash && returnedHash !== binding.actionHash)) {
+                    throw new AgentStopError('确认绑定校验失败：动作内容在确认后发生变化，已停止执行', 'confirm_mismatch');
+                  }
+                  // Always execute the exact action that was confirmed.
+                  Object.keys(execArgs).forEach((k) => delete execArgs[k]);
+                  for (const [k, v] of Object.entries(binding.action.args || {})) execArgs[k] = v;
+                  if (decision.actionHash !== binding.actionHash) {
+                    throw new AgentStopError('确认绑定校验失败：动作哈希不一致', 'confirm_mismatch');
+                  }
+                }
+              }
+    return { decision, result };
+  }
+
+  async _runTool(name, execArgs, { stepCount, signal }) {
+    let result = null;
+    const call = { name };
+                const toolAbort = new AbortController();
+                const onTaskAbort = () => toolAbort.abort();
+                if (signal.aborted) toolAbort.abort();
+                else signal.addEventListener('abort', onTaskAbort, { once: true });
+                let toolTimeoutMs = this.stepTimeoutMs;
+                if (call.name === 'ssh_exec') {
+                  const requested = Math.min(120000, Math.max(1000, Number.parseInt(execArgs.timeout_ms, 10) || 20000));
+                  toolTimeoutMs = Math.min(135000, Math.max(toolTimeoutMs, requested + 5000));
+                }
+                const toolPromise = Promise.resolve().then(() =>
+                  this.tools.execute(call.name, execArgs, { signal: toolAbort.signal, step: stepCount })
+                );
+                try {
+                  result = await withTimeout(
+                    toolPromise,
+                    toolTimeoutMs,
+                    signal,
+                    `工具 ${call.name} 执行超时（${Math.max(1, Math.round(toolTimeoutMs / 1000))} 秒）`,
+                    () => toolAbort.abort()
+                  );
+                } catch (err) {
+                  if (err instanceof AgentCancelledError || this._cancelled || signal.aborted) throw new AgentCancelledError();
+                  if (err instanceof AgentStopError && err.code === 'timeout') {
+                    result = {
+                      success: false,
+                      timedOut: true,
+                      error: err.message,
+                    };
+                  } else if (err instanceof AgentStopError) {
+                    throw err;
+                  } else {
+                    result = { success: false, error: redactString(err && err.message ? err.message : String(err)) };
+                  }
+                } finally {
+                  signal.removeEventListener('abort', onTaskAbort);
+                }
+                if (!result || typeof result !== 'object') result = { success: false, error: '工具未返回有效结果' };
+                if (typeof result.success !== 'boolean') result.success = !result.error;
+                if (result.error == null) result.error = '';
+
+    return result;
+  }
+
   async run(taskInput) {
     const taskText = redactString(String(taskInput == null ? '' : taskInput).trim(), this.secrets);
     if (!taskText) {
@@ -566,6 +964,7 @@ class AgentRuntime {
     let consecutiveFailures = 0;
     let settled = false;
     const lastShot = { metadata: null };
+    const frameRing = new FrameRing({ size: 8 });
     let lastFrameHash = '';
     let consecutiveNoChange = 0;
     const readCache = new Map();
@@ -676,39 +1075,215 @@ class AgentRuntime {
         }
         this._log('info', `第 ${stepCount} 步：模型正在分析…`, { step: stepCount });
         const compacted = compactMessages(messages);
-        const response = await withAbort(
-          this.model.chat(compacted, openAiTools(), { signal, timeoutMs: this.modelTimeoutMs }),
-          signal
-        );
+        const streamStates = new Map();
+        const streamNotify = (st) => {
+          if (st.notify) {
+            const n = st.notify;
+            st.notify = null;
+            n();
+          }
+        };
+        const queueStreamLine = (st, rawLine) => {
+          const line = String(rawLine == null ? '' : rawLine);
+          if (!line.trim()) return;
+          const idx = st.lineIndex;
+          st.lineIndex += 1;
+          const parsed = parseLine(line, idx);
+          if (!parsed) return;
+          if (!parsed.ok) {
+            st.queue.push({ kind: 'invalid', index: idx, error: parsed.error });
+            streamNotify(st);
+            return;
+          }
+          const tool = toToolCommand(parsed);
+          if (!tool) {
+            st.queue.push({ kind: 'invalid', index: idx, error: `不支持的命令：${parsed.verb}` });
+            streamNotify(st);
+            return;
+          }
+          st.queue.push({ kind: 'cmd', index: idx, tool });
+          streamNotify(st);
+        };
+        const feedStreamArgs = (st) => {
+          const extracted = extractJsonStringField(st.argsBuffer, 'commands');
+          if (!extracted || typeof extracted.text !== 'string') return;
+          const text = extracted.text;
+          if (text.length <= st.consumed) return;
+          st.lineBuffer += text.slice(st.consumed);
+          st.consumed = text.length;
+          while (true) {
+            const nl = st.lineBuffer.indexOf('\n');
+            if (nl < 0) break;
+            const line = st.lineBuffer.slice(0, nl);
+            st.lineBuffer = st.lineBuffer.slice(nl + 1);
+            queueStreamLine(st, line);
+          }
+        };
+        const executeStreamedItem = async (st, item) => {
+          if (item.kind === 'invalid') {
+            return { result: { success: false, error: `第 ${item.index + 1} 行命令解析失败：${item.error}` }, decision: null };
+          }
+          const toolName = item.tool.name;
+          const baseArgs = { ...item.tool.args };
+          const streamCall = {
+            id: `${st.id || 'call'}_l${item.index + 1}`,
+            name: toolName,
+            args: baseArgs,
+            rawArgs: JSON.stringify(baseArgs),
+          };
+          const execArgs = { ...baseArgs };
+          let result = null;
+          let decision = null;
+          if (this._cancelled) throw new AgentCancelledError();
+          if (['gui_click', 'gui_move', 'gui_scroll'].includes(toolName)) {
+            if (!lastShot.metadata) {
+              return { result: { success: false, error: '请先调用 gui_screenshot 观察远程画面，再执行坐标操作' }, decision: null };
+            }
+            const mapped = screenshotToRemote({ x: execArgs.x, y: execArgs.y }, lastShot.metadata);
+            if (!mapped) return { result: { success: false, error: '坐标无效，需要提供 x 与 y' }, decision: null };
+            execArgs.x = mapped.x;
+            execArgs.y = mapped.y;
+          }
+          if (toolName === 'gui_click') {
+            if (!['left', 'right', 'middle'].includes(String(execArgs.button || 'left'))) execArgs.button = 'left';
+            execArgs.clickCount = Number(execArgs.clickCount) === 2 ? 2 : 1;
+          }
+          if (toolName === 'gui_scroll') {
+            execArgs.deltaX = Math.max(-320, Math.min(320, Math.round(Number(execArgs.deltaX) || 0)));
+            execArgs.deltaY = Math.max(-320, Math.min(320, Math.round(Number(execArgs.deltaY) || 0)));
+          }
+          try {
+            const auth = await this._authorizeCall(streamCall, execArgs, { stepCount, signal });
+            decision = auth.decision;
+            if (auth.result) result = auth.result;
+          } catch (err) {
+            if (err instanceof AgentCancelledError || (signal.aborted && !(err instanceof AgentStopError))) throw err;
+            if (err instanceof AgentStopError) throw err;
+            return { result: { success: false, error: redactString(err && err.message ? err.message : String(err)) }, decision };
+          }
+          if (!result) {
+            result = await this._runTool(toolName, execArgs, { stepCount, signal });
+            if (result && result.success && typeof result.image === 'string' && result.image.startsWith('data:')) {
+              const rw = Number(result.remoteWidth) || Number(result.width) || 0;
+              const rh = Number(result.remoteHeight) || Number(result.height) || 0;
+              const iw = Number(result.imageWidth) || Number(result.width) || rw;
+              const ih = Number(result.imageHeight) || Number(result.height) || rh;
+              if (toolName === 'gui_screenshot' && result.shotKind !== 'crop' && rw > 0 && rh > 0) {
+                lastShot.metadata = { remoteWidth: rw, remoteHeight: rh, imageWidth: iw || rw, imageHeight: ih || rh };
+                lastFrameHash = crypto.createHash('sha256').update(result.image).digest('hex');
+              }
+            }
+          }
+          return { result, decision };
+        };
+        const runStreamState = async (st) => {
+          while (true) {
+            while (st.queue.length) {
+              const item = st.queue.shift();
+              if (st.aborted) {
+                st.results.push({ result: { success: false, skipped: true, error: '批次中前一条命令失败或被拦截，后续命令已跳过' }, decision: null });
+                continue;
+              }
+              const res = await executeStreamedItem(st, item);
+              st.results.push(res);
+              if (!res.result || !res.result.success) st.aborted = true;
+            }
+            if (st.streamEnded) break;
+            await new Promise((resolve) => {
+              st.notify = resolve;
+            });
+          }
+        };
+        const handleStreamDelta = (delta) => {
+          if (!delta || delta.type !== 'tool_call') return;
+          const idx = Number.isInteger(delta.index) ? delta.index : 0;
+          let st = streamStates.get(idx);
+          if (!st) {
+            st = {
+              index: idx,
+              id: '',
+              name: '',
+              argsBuffer: '',
+              started: false,
+              ignored: false,
+              consumed: 0,
+              lineBuffer: '',
+              lineIndex: 0,
+              queue: [],
+              notify: null,
+              aborted: false,
+              streamEnded: false,
+              results: [],
+              executor: null,
+            };
+            streamStates.set(idx, st);
+          }
+          if (delta.id) st.id = delta.id;
+          if (typeof delta.name === 'string' && delta.name) st.name = delta.name;
+          else if (delta.nameDelta) st.name += delta.nameDelta;
+          if (delta.argumentsDelta) st.argsBuffer += delta.argumentsDelta;
+          if (!st.ignored && !st.started) {
+            if (st.name === 'gui_commands') {
+              st.started = true;
+              st.executor = runStreamState(st).catch((err) => {
+                st.error = err;
+                st.streamEnded = true;
+                streamNotify(st);
+              });
+            } else if (st.name && !'gui_commands'.startsWith(st.name)) {
+              st.ignored = true;
+            }
+          }
+          if (st.started && !st.ignored) feedStreamArgs(st);
+        };
+        let response;
+        if (typeof this.model.chatStream === 'function') {
+          try {
+            response = await withAbort(
+              this.model.chatStream(compacted, openAiTools(), {
+                signal,
+                timeoutMs: this.modelTimeoutMs,
+                onDelta: handleStreamDelta,
+              }),
+              signal
+            );
+          } catch (err) {
+            for (const st of streamStates.values()) {
+              st.streamEnded = true;
+              st.aborted = true;
+              streamNotify(st);
+            }
+            await Promise.all([...streamStates.values()].map((st) => st.executor).filter(Boolean));
+            throw err;
+          }
+          for (const st of streamStates.values()) {
+            if (st.started && !st.ignored) {
+              feedStreamArgs(st);
+              if (st.lineBuffer.trim()) {
+                const tail = st.lineBuffer;
+                st.lineBuffer = '';
+                queueStreamLine(st, tail);
+              }
+            }
+            st.streamEnded = true;
+            streamNotify(st);
+          }
+          await Promise.all([...streamStates.values()].map((st) => st.executor).filter(Boolean));
+          const failedStream = [...streamStates.values()].find((st) => st.error);
+          if (failedStream) throw failedStream.error;
+        } else {
+          response = await withAbort(
+            this.model.chat(compacted, openAiTools(), { signal, timeoutMs: this.modelTimeoutMs }),
+            signal
+          );
+        }
         checkCancel();
         const content = String(response && response.content ? response.content : '');
         const toolCalls = Array.isArray(response && response.toolCalls) ? response.toolCalls : [];
         totalTokens += Number(response && response.usage && response.usage.total_tokens) || Math.ceil(estimateChars(messages) / 4);
 
-        const assistantMessage = { role: 'assistant', content: content || null };
-        if (toolCalls.length) {
-          assistantMessage.tool_calls = toolCalls.map((tc) => ({
-            id: tc.id,
-            type: 'function',
-            function: {
-              name: tc.name,
-              arguments: typeof tc.argumentsRaw === 'string' && tc.argumentsRaw.trim()
-                ? tc.argumentsRaw
-                : JSON.stringify(tc.args || {}),
-            },
-          }));
-        }
-        messages.push(assistantMessage);
-        if (content.trim()) this._log('info', content.trim().slice(0, 1200));
-
-        if (!toolCalls.length) {
-          finalResult = content.trim() || '任务已完成';
-          finish('done', finalResult, '');
-          break;
-        }
-
         const validNames = toolNames();
-        const calls = [];
+        const rawCalls = [];
         for (let idx = 0; idx < toolCalls.length; idx += 1) {
           const tc = toolCalls[idx];
           const name = String(tc.name || '').trim();
@@ -718,7 +1293,90 @@ class AgentRuntime {
           if (tc.parseError || !tc.args || typeof tc.args !== 'object' || Array.isArray(tc.args)) {
             throw new AgentStopError(`模型返回的工具调用参数不合法：${tc.parseError || '必须是 JSON 对象'}`, 'invalid_model_output');
           }
-          calls.push({ id: tc.id || `call_${stepCount}_${idx}`, name, args: tc.args, rawArgs: tc.argumentsRaw });
+          rawCalls.push({
+            id: tc.id || `call_${stepCount}_${idx}`,
+            name,
+            args: tc.args,
+            rawArgs: tc.argumentsRaw,
+            batchKey: null,
+            index: idx,
+          });
+        }
+
+        const calls = [];
+        const deferVerifyIds = new Set();
+        const batchStopped = new Set();
+        let batchSeq = 0;
+        for (const rawCall of rawCalls) {
+          if (rawCall.name === 'gui_commands') {
+            const commandsInput = Array.isArray(rawCall.args.commands)
+              ? rawCall.args.commands.join('\n')
+              : typeof rawCall.args.commands === 'string'
+                ? rawCall.args.commands
+                : '';
+            const parsed = parseBatch(commandsInput);
+            if (!parsed.errors.length && parsed.count > 0) {
+              const batchKey = `batch_${stepCount}_${batchSeq}`;
+              batchSeq += 1;
+              let streamState = streamStates.get(rawCall.index);
+              if (streamState && streamState.id && rawCall.id && streamState.id !== rawCall.id) {
+                streamState = [...streamStates.values()].find((st) => st.id === rawCall.id) || streamState;
+              }
+              const usableStream = streamState && streamState.started && !streamState.ignored ? streamState : null;
+              const expanded = parsed.parsed.map((item, i) => {
+                const pre = usableStream && usableStream.results ? usableStream.results[i] : null;
+                return {
+                  id: `${rawCall.id}_l${i + 1}`,
+                  name: item.tool.name,
+                  args: item.tool.args,
+                  rawArgs: JSON.stringify(item.tool.args),
+                  batchKey,
+                  ...(pre ? { preExecutedResult: pre.result, preExecutedDecision: pre.decision || null } : {}),
+                };
+              });
+              const changeIdx = expanded
+                .map((c, i) => (CHANGE_SENSITIVE_RE.test(c.name) ? i : -1))
+                .filter((i) => i >= 0);
+              const lastChange = changeIdx.length ? changeIdx[changeIdx.length - 1] : -1;
+              const lastExpanded = expanded[expanded.length - 1];
+              const trailingWait = Boolean(lastExpanded && lastExpanded.name === 'gui_wait' && lastChange >= 0);
+              if (trailingWait) {
+                expanded.forEach((c) => {
+                  if (CHANGE_SENSITIVE_RE.test(c.name)) deferVerifyIds.add(c.id);
+                });
+                lastExpanded.batchVerifyAfter = true;
+              } else {
+                expanded.forEach((c, i) => {
+                  if (i !== lastChange && CHANGE_SENSITIVE_RE.test(c.name)) deferVerifyIds.add(c.id);
+                });
+              }
+              calls.push(...expanded);
+              continue;
+            }
+          }
+          calls.push(rawCall);
+        }
+
+        const assistantMessage = { role: 'assistant', content: content || null };
+        if (calls.length) {
+          assistantMessage.tool_calls = calls.map((call) => ({
+            id: call.id,
+            type: 'function',
+            function: {
+              name: call.name,
+              arguments: typeof call.rawArgs === 'string' && call.rawArgs.trim()
+                ? call.rawArgs
+                : JSON.stringify(call.args || {}),
+            },
+          }));
+        }
+        messages.push(assistantMessage);
+        if (content.trim()) this._log('info', content.trim().slice(0, 1200));
+
+        if (!calls.length) {
+          finalResult = content.trim() || '任务已完成';
+          finish('done', finalResult, '');
+          break;
         }
 
         this._emit({
@@ -820,11 +1478,19 @@ class AgentRuntime {
           const beforeFrameHash = lastFrameHash;
           let shotKind = 'full';
           let decision = null;
+          const skipBatchCall = Boolean(call.batchKey && batchStopped.has(call.batchKey));
+          const preExecuted = Boolean(call.preExecutedResult);
 
           try {
             if (this._cancelled) throw new AgentCancelledError();
+            if (skipBatchCall) {
+              result = { success: false, skipped: true, error: '批次中前一条命令失败或被拦截，后续命令已跳过' };
+            } else if (preExecuted) {
+              result = call.preExecutedResult;
+              decision = call.preExecutedDecision || null;
+            }
             // GUI coordinate preconditions and conversion from last screenshot image pixels to remote pixels.
-            if (['gui_click', 'gui_move', 'gui_scroll'].includes(call.name)) {
+            if (!skipBatchCall && !preExecuted && ['gui_click', 'gui_move', 'gui_scroll'].includes(call.name)) {
               if (!lastShot.metadata) {
                 result = { success: false, error: '请先调用 gui_screenshot 观察远程画面，再执行坐标操作' };
               } else {
@@ -836,127 +1502,22 @@ class AgentRuntime {
                 }
               }
             }
-            if (call.name === 'gui_click') {
+            if (!skipBatchCall && !preExecuted && call.name === 'gui_click') {
               if (!['left', 'right', 'middle'].includes(String(execArgs.button || 'left'))) execArgs.button = 'left';
               execArgs.clickCount = Number(execArgs.clickCount) === 2 ? 2 : 1;
             }
-            if (call.name === 'gui_scroll') {
+            if (!skipBatchCall && !preExecuted && call.name === 'gui_scroll') {
               execArgs.deltaX = Math.max(-320, Math.min(320, Math.round(Number(execArgs.deltaX) || 0)));
               execArgs.deltaY = Math.max(-320, Math.min(320, Math.round(Number(execArgs.deltaY) || 0)));
             }
 
-            if (!result) {
-              decision = evaluatePolicy(call.name, execArgs, {
-                safetyMode: this.safetyMode,
-                localRoots: this.settings.localRoots,
-                permissionRules: this.permissionRules,
-              });
-              this._audit({
-                type: 'tool_call',
-                step: stepCount,
-                tool: call.name,
-                args: decision.args,
-                risk: decision.risk,
-                summary: decision.summary,
-                actionHash: decision.actionHash,
-                rule: decision.rule || undefined,
-              });
-              if (!decision.allowed) {
-                result = {
-                  success: false,
-                  blocked: true,
-                  risk: decision.risk,
-                  error: decision.blocked ? `安全策略已拦截：${decision.reason}` : `安全策略拒绝：${decision.reason}`,
-                };
-                this._log('warn', `安全策略${decision.blocked ? '拦截' : '拒绝'}：${decision.summary}（${decision.reason}）`, { step: stepCount, tool: call.name });
-              } else if (this.planMode && call.name !== 'exit_plan_mode' && !isPlanModeAllowed(call.name, execArgs)) {
-                result = {
-                  success: false,
-                  blocked: true,
-                  planMode: true,
-                  risk: decision.risk,
-                  error: '计划模式仅允许只读观察；请先调用 exit_plan_mode 提交执行计划并等待用户批准',
-                };
-                this._log('warn', `计划模式阻止非只读操作：${decision.summary}（仅允许只读观察）`, { step: stepCount, tool: call.name });
-                this._audit({
-                  type: 'plan_mode_blocked',
-                  step: stepCount,
-                  tool: call.name,
-                  summary: decision.summary,
-                });
-              } else if (decision.requiresConfirm) {
-                const binding = createConfirmBinding(call.name, execArgs);
-                const confirmId = `cfm_${crypto.randomUUID()}`;
-                this._emit({
-                  type: 'confirm_pending',
-                  step: stepCount,
-                  tool: call.name,
-                  title: decision.summary,
-                  risk: decision.risk,
-                });
-                this._log('info', `等待用户确认：${decision.summary}`, { step: stepCount, tool: call.name });
-                this._audit({
-                  type: 'confirm_request',
-                  step: stepCount,
-                  confirmId,
-                  tool: call.name,
-                  summary: decision.summary,
-                  actionHash: binding.actionHash,
-                  risk: decision.risk,
-                });
-                let confirmResult;
-                try {
-                  confirmResult = await withAbort(
-                    this.confirm(
-                      {
-                        taskId: this.taskId,
-                        confirmId,
-                        step: stepCount,
-                        tool: call.name,
-                        title: decision.summary,
-                        summary: decision.summary,
-                        args: decision.args,
-                        risk: decision.risk,
-                        reason: decision.reason,
-                        actionHash: binding.actionHash,
-                      },
-                      { signal }
-                    ),
-                    signal
-                  );
-                } catch (err) {
-                  if (err instanceof AgentCancelledError || this._cancelled || signal.aborted) throw new AgentCancelledError();
-                  confirmResult = { approved: false, error: err && err.message ? err.message : '确认失败' };
-                }
-                const approved = Boolean(confirmResult && confirmResult.approved);
-                this._audit({
-                  type: 'confirm_result',
-                  step: stepCount,
-                  confirmId,
-                  approved,
-                  actionHash: binding.actionHash,
-                  returnedHash: confirmResult && confirmResult.actionHash ? confirmResult.actionHash : null,
-                });
-                if (!approved) {
-                  result = { success: false, denied: true, error: '用户拒绝了该操作，请重新规划或结束任务' };
-                  this._log('warn', `用户拒绝了操作：${decision.summary}`, { step: stepCount, tool: call.name });
-                } else {
-                  const returnedHash = confirmResult && confirmResult.actionHash;
-                  const bindingIntact = binding.verify(call.name, execArgs) && binding.verify(binding.action.tool, binding.action.args);
-                  if (!bindingIntact || (returnedHash && returnedHash !== binding.actionHash)) {
-                    throw new AgentStopError('确认绑定校验失败：动作内容在确认后发生变化，已停止执行', 'confirm_mismatch');
-                  }
-                  // Always execute the exact action that was confirmed.
-                  Object.keys(execArgs).forEach((k) => delete execArgs[k]);
-                  for (const [k, v] of Object.entries(binding.action.args || {})) execArgs[k] = v;
-                  if (decision.actionHash !== binding.actionHash) {
-                    throw new AgentStopError('确认绑定校验失败：动作哈希不一致', 'confirm_mismatch');
-                  }
-                }
-              }
+            if (!skipBatchCall && !preExecuted && !result) {
+              const auth = await this._authorizeCall(call, execArgs, { stepCount, signal });
+              decision = auth.decision;
+              if (auth.result) result = auth.result;
             }
 
-            if (!result && call.name === 'todo_write') {
+            if (!skipBatchCall && !result && call.name === 'todo_write') {
               const rawItems = Array.isArray(execArgs.items) ? execArgs.items : [];
               const items = rawItems
                 .slice(0, 30)
@@ -980,7 +1541,7 @@ class AgentRuntime {
                 result = { success: true, count: todos.length, items: todos };
               }
             }
-            if (!result && call.name === 'exit_plan_mode') {
+            if (!skipBatchCall && !result && call.name === 'exit_plan_mode') {
               const planText = String(execArgs.plan || '').trim();
               if (!this.planMode) {
                 result = { success: false, error: '当前未处于计划模式，无需提交执行计划' };
@@ -990,10 +1551,10 @@ class AgentRuntime {
                 result = await this._requestPlanApproval(planText, String(execArgs.summary || '').trim(), execArgs, { stepCount, signal });
               }
             }
-            if (!result && precomputedResults.has(call.id)) {
+            if (!skipBatchCall && !result && precomputedResults.has(call.id)) {
               result = precomputedResults.get(call.id);
             }
-            if (!result) {
+            if (!skipBatchCall && !result) {
               const argsKey = canonicalArgsKey(call.name, execArgs);
               const isReadTool = decision && decision.risk === 'read';
               const nowMs = this.now();
@@ -1018,45 +1579,7 @@ class AgentRuntime {
                 }
               }
               if (!result) {
-                const toolAbort = new AbortController();
-                const onTaskAbort = () => toolAbort.abort();
-                if (signal.aborted) toolAbort.abort();
-                else signal.addEventListener('abort', onTaskAbort, { once: true });
-                let toolTimeoutMs = this.stepTimeoutMs;
-                if (call.name === 'ssh_exec') {
-                  const requested = Math.min(120000, Math.max(1000, Number.parseInt(execArgs.timeout_ms, 10) || 20000));
-                  toolTimeoutMs = Math.min(135000, Math.max(toolTimeoutMs, requested + 5000));
-                }
-                const toolPromise = Promise.resolve().then(() =>
-                  this.tools.execute(call.name, execArgs, { signal: toolAbort.signal, step: stepCount })
-                );
-                try {
-                  result = await withTimeout(
-                    toolPromise,
-                    toolTimeoutMs,
-                    signal,
-                    `工具 ${call.name} 执行超时（${Math.max(1, Math.round(toolTimeoutMs / 1000))} 秒）`,
-                    () => toolAbort.abort()
-                  );
-                } catch (err) {
-                  if (err instanceof AgentCancelledError || this._cancelled || signal.aborted) throw new AgentCancelledError();
-                  if (err instanceof AgentStopError && err.code === 'timeout') {
-                    result = {
-                      success: false,
-                      timedOut: true,
-                      error: err.message,
-                    };
-                  } else if (err instanceof AgentStopError) {
-                    throw err;
-                  } else {
-                    result = { success: false, error: redactString(err && err.message ? err.message : String(err)) };
-                  }
-                } finally {
-                  signal.removeEventListener('abort', onTaskAbort);
-                }
-                if (!result || typeof result !== 'object') result = { success: false, error: '工具未返回有效结果' };
-                if (typeof result.success !== 'boolean') result.success = !result.error;
-                if (result.error == null) result.error = '';
+                result = await this._runTool(call.name, execArgs, { stepCount, signal });
                 if (decision && (decision.risk === 'low' || decision.risk === 'medium') && ACT_TOOL_RE.test(call.name)) {
                   recentActs.set(argsKey, this.now());
                   actionCounts.set(argsKey, (actionCounts.get(argsKey) || 0) + 1);
@@ -1087,18 +1610,37 @@ class AgentRuntime {
                 lastShot.metadata = { remoteWidth, remoteHeight, imageWidth: imageWidth || remoteWidth, imageHeight: imageHeight || remoteHeight };
                 lastFrameHash = crypto.createHash('sha256').update(result.image).digest('hex');
               }
+              if (shotKind === 'full') {
+                frameRing.push({
+                  image: result.image,
+                  thumb: result.thumb,
+                  hash: lastFrameHash,
+                  capturedAt: Number(result.capturedAt) || this.now(),
+                  remoteWidth,
+                  remoteHeight,
+                  imageWidth,
+                  imageHeight,
+                  source: call.name,
+                });
+              }
               if (this.vision) image = result.image;
             }
 
             // Automatic verification observation after every state-changing action.
-            if (result && result.success && this.autoVerify && ACT_TOOL_RE.test(call.name)) {
-              if (GUI_ACT_TOOL_RE.test(call.name)) {
+            if (result && result.success && this.autoVerify && (ACT_TOOL_RE.test(call.name) || call.batchVerifyAfter) && !deferVerifyIds.has(call.id)) {
+              if (GUI_ACT_TOOL_RE.test(call.name) || call.batchVerifyAfter) {
                 if (this.verifyDelayMs > 0) await this.sleep(this.verifyDelayMs);
                 if (this._cancelled) throw new AgentCancelledError();
                 let verifyShot = null;
                 try {
                   verifyShot = await withTimeout(
-                    Promise.resolve().then(() => this.tools.execute('gui_screenshot', { fresh: true, _verification: true }, { signal, step: stepCount })),
+                    Promise.resolve().then(() =>
+                      this.tools.execute(
+                        'gui_screenshot',
+                        { fresh: true, _verification: true, wait_change_ms: 900 },
+                        { signal, step: stepCount }
+                      )
+                    ),
                     Math.min(this.stepTimeoutMs, 15000),
                     signal,
                     '动作后验证截图超时'
@@ -1118,12 +1660,31 @@ class AgentRuntime {
                   const afterHash = typeof verifyShot.image === 'string' && verifyShot.image.startsWith('data:')
                     ? crypto.createHash('sha256').update(verifyShot.image).digest('hex')
                     : '';
-                  const changed = beforeFrameHash && afterHash ? beforeFrameHash !== afterHash : null;
+                  const rendererChanged = typeof verifyShot.changed === 'boolean' ? verifyShot.changed : null;
+                  let changed = rendererChanged;
+                  if (changed == null && beforeFrameHash && afterHash) changed = beforeFrameHash !== afterHash;
                   if (afterHash) lastFrameHash = afterHash;
+                  let ringEntry = null;
+                  if (typeof verifyShot.image === 'string' && verifyShot.image.startsWith('data:')) {
+                    ringEntry = frameRing.push({
+                      image: verifyShot.image,
+                      thumb: verifyShot.thumb,
+                      hash: afterHash,
+                      capturedAt: Number(verifyShot.capturedAt) || this.now(),
+                      remoteWidth,
+                      remoteHeight,
+                      imageWidth,
+                      imageHeight,
+                      source: 'verification',
+                    });
+                    if (changed == null && ringEntry && !ringEntry.changed) changed = false;
+                  }
                   result.verification = {
                     observed: true,
                     type: 'screenshot',
                     changed,
+                    diffScore: typeof verifyShot.diffScore === 'number' ? verifyShot.diffScore : ringEntry ? ringEntry.diffScore : null,
+                    frameSeq: ringEntry ? ringEntry.seq : null,
                     remoteWidth,
                     remoteHeight,
                     imageWidth,
@@ -1135,7 +1696,30 @@ class AgentRuntime {
                           ? '动作后画面已发生变化，已重新截图作为验证证据'
                           : '动作后已重新截取真实画面作为验证证据',
                   };
-                  if (CHANGE_SENSITIVE_RE.test(call.name) && changed === false) {
+                  if (this.decider && typeof verifyShot.image === 'string' && verifyShot.image.startsWith('data:')) {
+                    const actionSummary = summarizeAction(call.name, redactDeep(execArgs));
+                    const answers = await this._decide([stepDoneQuestion(actionSummary)], {
+                      text: actionSummary,
+                      images: [verifyShot.image],
+                      state: { tool: call.name, changed },
+                      signal,
+                    });
+                    const doneAnswer = answers ? answers.find((a) => a && a.name === 'step_done') : null;
+                    const prob = probabilityFromAnswer(doneAnswer);
+                    if (prob != null) {
+                      result.verification.semanticDone = prob;
+                      result.verification.deciderBackend = doneAnswer && doneAnswer.backend ? doneAnswer.backend : this.decider.name || '';
+                      this._audit({
+                        type: 'decider_verification',
+                        step: stepCount,
+                        tool: call.name,
+                        changed,
+                        probability: prob,
+                        backend: result.verification.deciderBackend,
+                      });
+                    }
+                  }
+                  if ((CHANGE_SENSITIVE_RE.test(call.name) || call.batchVerifyAfter) && changed === false) {
                     consecutiveNoChange += 1;
                     this._log('warn', `动作后画面未检测到明显变化：${summarizeAction(call.name, redactDeep(execArgs))}`, { step: stepCount, tool: call.name });
                   } else if (changed === true) {
@@ -1178,6 +1762,7 @@ class AgentRuntime {
           const modelResult = { ...safeResult };
           if (typeof modelResult.image === 'string') delete modelResult.image;
           if (typeof modelResult.screenshot === 'string') delete modelResult.screenshot;
+          if (typeof modelResult.thumb === 'string') delete modelResult.thumb;
           const toolText = truncateText(JSON.stringify(modelResult), 4000).text;
           pendingToolMessages.push({ role: 'tool', tool_call_id: call.id, content: toolText });
           if (image && this.vision) {
@@ -1209,6 +1794,7 @@ class AgentRuntime {
           }
 
           const ok = Boolean(safeResult.success);
+          if (!ok && call.batchKey) batchStopped.add(call.batchKey);
           const softCommandFailure =
             !ok &&
             typeof safeResult.exitCode === 'number' &&

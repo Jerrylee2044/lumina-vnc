@@ -15,6 +15,7 @@ const { Provisioner } = require('./provision.cjs');
 const { probe } = require('./diagnostics.cjs');
 const { DemoVncServer } = require('./demo-server.cjs');
 const { AgentManager } = require('./agent/manager.cjs');
+const { LuminaMcpServer } = require('./agent/mcp-server.cjs');
 
 app.setName('Lumina VNC');
 
@@ -49,6 +50,34 @@ let rdpManager = null;
 let agentRdpManager = null;
 let sshTerminalManager = null;
 let agentManager = null;
+let mcpServer = null;
+
+function syncMcpServer() {
+  try {
+    const cfg = store && typeof store.getAgentConfig === 'function' ? store.getAgentConfig() : null;
+    const want = Boolean(cfg && cfg.mcpEnabled) || process.env.LUMINA_MCP_ENABLED === '1';
+    if (want && !mcpServer) {
+      mcpServer = new LuminaMcpServer({
+        agentManager,
+        dataDir: userDataDir,
+        port: Number(process.env.LUMINA_MCP_PORT) || 8766,
+      });
+      mcpServer
+        .start()
+        .then((info) => {
+          if (mainWindow) sendToRenderer('agent:mcp', { enabled: true, url: info.url, infoPath: info.infoPath });
+        })
+        .catch((err) => {
+          mcpServer = null;
+          if (mainWindow) sendToRenderer('agent:mcp', { enabled: false, error: String((err && err.message) || err) });
+        });
+    } else if (!want && mcpServer) {
+      mcpServer.stop();
+      mcpServer = null;
+      if (mainWindow) sendToRenderer('agent:mcp', { enabled: false });
+    }
+  } catch {}
+}
 let provisioner = null;
 let demoServer = null;
 let pendingQuickTarget = null;
@@ -216,7 +245,11 @@ function registerIpc() {
   register('connections:touch', (_event, id) => store.touchConnection(id));
 
   register('settings:get', () => store.getSettings());
-  register('settings:save', (_event, patch) => store.saveSettings(patch));
+  register('settings:save', (_event, patch) => {
+    const next = store.saveSettings(patch);
+    syncMcpServer();
+    return next;
+  });
 
   register('history:list', () => store.listHistory());
   register('history:add', (_event, entry) => store.addHistory(entry));
@@ -497,6 +530,13 @@ function registerIpc() {
   register('agent:status', (_event, sessionId) => agentManager.status(sessionId));
   register('agent:confirm-respond', (_event, confirmId, approved, actionHash, feedback) => agentManager.respondConfirm(confirmId, approved, actionHash, feedback));
   register('agent:ui-respond', (_event, requestId, result) => agentManager.respondUi(requestId, result));
+  register('agent:register-session', (_event, info) => agentManager.registerSession(info || {}));
+  register('agent:unregister-session', (_event, sessionId) => agentManager.unregisterSession(sessionId));
+  register('agent:mcp-info', () =>
+    mcpServer
+      ? { enabled: true, url: mcpServer.info().url, infoPath: mcpServer.info().infoPath }
+      : { enabled: false, infoPath: null }
+  );
   register('agent:audit', (_event, limit) => agentManager.auditLog(limit));
   register('rdp:agent-command', (_event, rdpId, args) => agentManager.rdpAgentCommand(rdpId, args));
 }
@@ -586,6 +626,8 @@ app.whenReady().then(() => {
 
   createWindow();
 
+  syncMcpServer();
+
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
@@ -598,6 +640,10 @@ app.on('window-all-closed', () => {
 app.on('before-quit', () => {
   try {
     agentManager?.cancelAll();
+  } catch {}
+  try {
+    mcpServer?.stop();
+    mcpServer = null;
   } catch {}
   try {
     proxyManager?.closeAll();

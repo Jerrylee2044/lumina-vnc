@@ -182,6 +182,8 @@ export interface Settings {
   agentVision: boolean;
   agentPlanMode: boolean;
   agentAutoCompact: boolean;
+  agentFastDecider: boolean;
+  agentMcpEnabled: boolean;
   agentPermissionRules: string;
 }
 
@@ -499,6 +501,18 @@ export interface LuminaApi {
     status: (sessionId: string) => Promise<{ running: boolean; taskId: string | null }>;
     respondConfirm: (confirmId: string, approved: boolean, actionHash?: string, feedback?: string) => Promise<{ ok: boolean; error?: string }>;
     respondUi: (requestId: string, result: any) => Promise<{ ok: boolean; error?: string }>;
+    registerSession: (info: {
+      id: string;
+      connectionId?: string | null;
+      protocol: TransferProtocol;
+      host?: string;
+      port?: number;
+      name?: string;
+      width?: number;
+      height?: number;
+    }) => Promise<{ ok: boolean; error?: string }>;
+    unregisterSession: (sessionId: string) => Promise<{ ok: boolean }>;
+    mcpInfo: () => Promise<{ enabled: boolean; url?: string; infoPath?: string | null }>;
     audit: (limit?: number) => Promise<any[]>;
     onEvent: (cb: (event: any) => void) => () => void;
     onUiRequest: (cb: (request: { requestId: string; sessionId: string; tool: string; args: any }) => void) => () => void;
@@ -644,5 +658,7 @@ export const DEFAULT_SETTINGS: Settings = {
   agentVision: true,
   agentPlanMode: false,
   agentAutoCompact: true,
+  agentFastDecider: false,
+  agentMcpEnabled: false,
   agentPermissionRules: '',
 };

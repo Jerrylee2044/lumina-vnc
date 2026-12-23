@@ -13,6 +13,7 @@ export interface ScreenshotAnnotation {
 export interface CaptureFrameOptions {
   annotations?: ScreenshotAnnotation[];
   grid?: boolean;
+  thumb?: boolean;
 }
 
 export interface CapturedFrame {
@@ -22,8 +23,61 @@ export interface CapturedFrame {
   imageWidth: number;
   imageHeight: number;
   format: 'jpeg';
+  thumb?: string;
   annotationCount?: number;
   grid?: boolean;
+}
+
+export const THUMB_WIDTH = 96;
+export const THUMB_HEIGHT = 60;
+export const CHANGE_THRESHOLD = 1.5;
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(text: string): Uint8Array | null {
+  try {
+    const binary = atob(text);
+    const out = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) out[i] = binary.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+export function frameThumbnail(source: HTMLCanvasElement): string | null {
+  if (!source || !source.width || !source.height) return null;
+  const out = document.createElement('canvas');
+  out.width = THUMB_WIDTH;
+  out.height = THUMB_HEIGHT;
+  const ctx = out.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+  ctx.drawImage(source, 0, 0, source.width, source.height, 0, 0, THUMB_WIDTH, THUMB_HEIGHT);
+  const data = ctx.getImageData(0, 0, THUMB_WIDTH, THUMB_HEIGHT).data;
+  const gray = new Uint8Array(THUMB_WIDTH * THUMB_HEIGHT);
+  for (let i = 0, j = 0; i < data.length; i += 4, j += 1) {
+    gray[j] = Math.round(data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114);
+  }
+  return bytesToBase64(gray);
+}
+
+export function thumbnailDiffScore(a: string | null, b: string | null): number | null {
+  if (!a || !b) return null;
+  const left = base64ToBytes(a);
+  const right = base64ToBytes(b);
+  if (!left || !right) return null;
+  const n = Math.min(left.length, right.length);
+  if (!n) return null;
+  let sum = 0;
+  for (let i = 0; i < n; i += 1) sum += Math.abs(left[i] - right[i]);
+  return sum / n;
 }
 
 export interface DecodedKey {
@@ -200,6 +254,10 @@ export function captureCanvasFrame(
 
   const image = out.toDataURL('image/jpeg', quality);
   const frame: CapturedFrame = { image, remoteWidth, remoteHeight, imageWidth, imageHeight, format: 'jpeg' };
+  if (options.thumb !== false) {
+    const thumb = frameThumbnail(out);
+    if (thumb) frame.thumb = thumb;
+  }
   if (annotationCount) frame.annotationCount = annotationCount;
   if (options.grid) frame.grid = true;
   return frame;

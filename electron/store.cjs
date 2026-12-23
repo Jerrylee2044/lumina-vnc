@@ -32,6 +32,8 @@ const DEFAULT_SETTINGS = {
   agentVision: true,
   agentPlanMode: false,
   agentAutoCompact: true,
+  agentFastDecider: false,
+  agentMcpEnabled: false,
   agentPermissionRules: '',
 };
 
@@ -665,6 +667,8 @@ class Store {
       vision: raw.agentVision,
       planMode: Boolean(raw.agentPlanMode),
       autoCompact: raw.agentAutoCompact !== false,
+      fastDecider: Boolean(raw.agentFastDecider),
+      mcpEnabled: Boolean(raw.agentMcpEnabled),
       permissionRules: typeof raw.agentPermissionRules === 'string' ? raw.agentPermissionRules : '',
     };
   }

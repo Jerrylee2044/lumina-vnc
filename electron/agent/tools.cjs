@@ -3,6 +3,7 @@ const os = require('os');
 const { truncateText, redactDeep, redactString } = require('./redact.cjs');
 const { resolveLocalPath } = require('./policy.cjs');
 const { buildOpenDirectoryCommand, parseOpenResult } = require('./desktop-open.cjs');
+const { parseBatch } = require('./commands.cjs');
 
 const TOOL_DEFINITIONS = [
   {
@@ -146,6 +147,29 @@ const TOOL_DEFINITIONS = [
       type: 'object',
       properties: { fresh: { type: 'boolean', description: '是否跳过短暂缓存强制重新截取' } },
       required: [],
+    },
+  },
+  {
+    name: 'gui_commands',
+    description: '在远程桌面上按顺序批量执行一行一条的 GUI 命令，执行后自动截图验证。命令语法（坐标为最近截图的图像像素坐标）：move X Y；click X Y [left|right|middle] [xN]；double X Y；scroll X Y DX DY；type "text"；press KEY[+KEY]（如 press ctrl+l、press return）；inspect X Y W H；screenshot；wait MS。一次建议 2–6 行，最多 8 行；只放 GUI 操作，ssh/sftp 请用对应工具。',
+    parameters: {
+      type: 'object',
+      properties: {
+        commands: {
+          type: 'string',
+          description: '多行命令文本，每行一条命令，例如：click 420 300\ntype "hello"\npress return',
+        },
+      },
+      required: ['commands'],
+    },
+  },
+  {
+    name: 'gui_wait',
+    description: '短暂等待（毫秒，最大 10000），用于等待远程界面响应。',
+    parameters: {
+      type: 'object',
+      properties: { ms: { type: 'integer', minimum: 0, maximum: 10000 } },
+      required: ['ms'],
     },
   },
   {
@@ -584,6 +608,33 @@ class ToolRouter {
             ui_wait: 'uiWait',
           }[name];
           return normalizeResult(name, redactDeep(await this.harness[method](a, { signal })));
+        }
+        case 'gui_wait': {
+          const ms = Math.max(0, Math.min(10000, Math.round(Number(a.ms) || 0)));
+          if (ms > 0) {
+            await new Promise((resolve, reject) => {
+              const timer = setTimeout(resolve, ms);
+              const onAbort = () => {
+                clearTimeout(timer);
+                reject(new Error('任务已取消'));
+              };
+              if (signal) {
+                if (signal.aborted) onAbort();
+                else signal.addEventListener('abort', onAbort, { once: true });
+              }
+            });
+          }
+          return normalizeResult(name, { success: true, waitedMs: ms });
+        }
+        case 'gui_commands': {
+          const parsed = parseBatch(a.commands);
+          if (parsed.errors.length) {
+            return normalizeResult(name, {
+              success: false,
+              error: `gui_commands 解析失败：${parsed.errors.map((e) => `第 ${e.line} 行 ${e.error}`).join('；')}`,
+            });
+          }
+          return normalizeResult(name, { success: false, error: 'gui_commands 需由 Agent 运行时按行展开执行' });
         }
         case 'gui_inspect': {
           if (this.harness) return normalizeResult(name, redactDeep(await this.harness.guiInspect(a, { signal })));

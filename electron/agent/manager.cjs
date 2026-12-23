@@ -3,6 +3,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { AgentRuntime, createModelClient } = require('./runtime.cjs');
+const { createFastDecider } = require('./decider.cjs');
 const { ToolRouter } = require('./tools.cjs');
 const { SshAgentAdapter } = require('./ssh-adapter.cjs');
 const { TerminalShellExecutor } = require('./terminal-adapter.cjs');
@@ -22,6 +23,8 @@ class AgentManager {
     this.app = app || null;
     this.runtimes = new Map();
     this.confirms = new Map();
+    this.sessions = new Map();
+    this.lastStates = new Map();
     this.guiBridge = new RendererGuiBridge({ send: this.send });
     this.audit = createAuditLogger({ filePath: path.join(userDataDir || os.tmpdir(), 'agent-audit.jsonl') });
   }
@@ -90,6 +93,41 @@ class AgentManager {
     return store.getSshAccessConfig(connectionId);
   }
 
+  registerSession(info = {}) {
+    const id = String(info.id || '').trim();
+    if (!id) return { ok: false, error: '缺少会话标识' };
+    this.sessions.set(id, {
+      id,
+      connectionId: info.connectionId ? String(info.connectionId) : null,
+      protocol: ['vnc', 'rdp', 'ssh'].includes(info.protocol) ? info.protocol : 'vnc',
+      host: info.host ? String(info.host) : '',
+      port: Number(info.port) || 0,
+      name: info.name ? String(info.name) : '',
+      width: Number(info.width) || 0,
+      height: Number(info.height) || 0,
+      registeredAt: Date.now(),
+    });
+    return { ok: true };
+  }
+
+  unregisterSession(sessionId) {
+    const id = String(sessionId || '').trim();
+    if (id) this.sessions.delete(id);
+    return { ok: true };
+  }
+
+  activeSessions() {
+    return [...this.sessions.values()];
+  }
+
+  lastState(sessionId) {
+    return this.lastStates.get(String(sessionId || '')) || null;
+  }
+
+  async observe(sessionId) {
+    return this.guiBridge.invoke(String(sessionId || ''), 'gui_screenshot', { fresh: true });
+  }
+
   async start(options = {}) {
     const sessionId = String(options.sessionId || '').trim();
     if (!sessionId) throw new Error('缺少会话标识');
@@ -98,8 +136,14 @@ class AgentManager {
     if (this.runtimes.has(sessionId)) {
       throw new Error('该会话已有 Agent 任务正在执行，请先停止或等待完成');
     }
-    const connectionId = options.connectionId ? String(options.connectionId) : null;
-    const protocol = ['vnc', 'rdp', 'ssh'].includes(options.protocol) ? options.protocol : 'vnc';
+    const registered = this.sessions.get(sessionId) || null;
+    const mergedSession = { ...(registered || {}), ...(options.session && typeof options.session === 'object' ? options.session : {}) };
+    const connectionId = options.connectionId ? String(options.connectionId) : registered && registered.connectionId ? registered.connectionId : null;
+    const protocol = ['vnc', 'rdp', 'ssh'].includes(options.protocol)
+      ? options.protocol
+      : registered && ['vnc', 'rdp', 'ssh'].includes(registered.protocol)
+        ? registered.protocol
+        : 'vnc';
     const agentConfig = this.store.getAgentConfig();
     const conn = connectionId && this.store ? this.store.listConnections().find((c) => c.id === connectionId) : null;
     const override = conn && conn.agentSafetyMode && conn.agentSafetyMode !== 'inherit' ? normalizeSafetyMode(conn.agentSafetyMode) : null;
@@ -192,10 +236,25 @@ class AgentManager {
       maxTokens: 4096,
       timeoutMs: agentConfig.modelTimeoutSec * 1000,
     });
+    const decider = agentConfig.fastDecider
+      ? createFastDecider({
+          modelClient,
+          model: agentConfig.model,
+          enabled: true,
+          timeoutMs: Math.min(20000, agentConfig.modelTimeoutSec * 1000),
+          maxTokens: 180,
+        })
+      : null;
 
     const taskId = crypto.randomUUID();
     const emitToRenderer = (event) => {
       const payload = { ...event, sessionId, taskId: event.taskId || taskId };
+      if (payload.type === 'state') {
+        const prev = this.lastStates.get(sessionId) || {};
+        const next = { ...prev, ...payload, updatedAt: Date.now() };
+        if (payload.result != null) delete next.thumb;
+        this.lastStates.set(sessionId, next);
+      }
       this.send('agent:event', payload);
     };
     const confirm = (payload, { signal } = {}) =>
@@ -245,6 +304,7 @@ class AgentManager {
     const runtime = new AgentRuntime({
       taskId,
       modelClient,
+      decider,
       tools,
       audit,
       emit: emitToRenderer,
@@ -265,12 +325,21 @@ class AgentManager {
         id: sessionId,
         connectionId,
         protocol,
-        host: options.session && options.session.host ? options.session.host : conn ? conn.host : '',
-        port: options.session && options.session.port ? options.session.port : conn ? conn.port : 0,
-        name: options.session && options.session.name ? options.session.name : conn ? conn.name : '',
-        width: options.session && options.session.width ? options.session.width : 0,
-        height: options.session && options.session.height ? options.session.height : 0,
+        host: mergedSession.host ? mergedSession.host : conn ? conn.host : '',
+        port: mergedSession.port ? mergedSession.port : conn ? conn.port : 0,
+        name: mergedSession.name ? mergedSession.name : conn ? conn.name : '',
+        width: mergedSession.width ? mergedSession.width : 0,
+        height: mergedSession.height ? mergedSession.height : 0,
         hasSsh: Boolean(sshConfig && sshConfig.host && (sshConfig.user || sshConfig.username)),
+        ssh:
+          sshConfig && sshConfig.host && (sshConfig.user || sshConfig.username)
+            ? {
+                source: sshConfig.source || 'ssh',
+                host: sshConfig.host,
+                port: sshConfig.port || 22,
+                user: sshConfig.user || sshConfig.username,
+              }
+            : null,
       },
       secrets,
     });

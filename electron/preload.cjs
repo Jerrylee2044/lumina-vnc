@@ -67,6 +67,9 @@ const api = {
     respondConfirm: (confirmId, approved, actionHash, feedback) =>
       ipcRenderer.invoke('agent:confirm-respond', confirmId, approved, actionHash, feedback),
     respondUi: (requestId, result) => ipcRenderer.invoke('agent:ui-respond', requestId, result),
+    registerSession: (info) => ipcRenderer.invoke('agent:register-session', info),
+    unregisterSession: (sessionId) => ipcRenderer.invoke('agent:unregister-session', sessionId),
+    mcpInfo: () => ipcRenderer.invoke('agent:mcp-info'),
     audit: (limit) => ipcRenderer.invoke('agent:audit', limit),
     onEvent: (cb) => subscribe('agent:event', cb),
     onUiRequest: (cb) => subscribe('agent:ui-request', cb),

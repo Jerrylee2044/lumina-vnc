@@ -57,6 +57,7 @@ const SAFE_AUTO_TOOLS = new Set([
   'ui_focus_window',
   'ui_wait',
   'gui_inspect',
+  'gui_wait',
   'gui_clipboard_get',
   'observe_terminal',
   'ssh_system_status',
@@ -100,7 +101,44 @@ const TOOL_RISK = {
   ui_focus_window: 'low',
   ui_wait: 'read',
   gui_inspect: 'read',
+  gui_commands: 'low',
+  gui_wait: 'read',
 };
+
+const ALWAYS_ASK_CATEGORIES = new Set(['credentials']);
+
+function classifyActionCategories(name, args) {
+  const a = args && typeof args === 'object' ? args : {};
+  const categories = new Set();
+  if (name === 'ssh_exec') {
+    const cmd = String(a.command || '');
+    if (/\b(rm|rmdir|unlink|shred|truncate)\b/i.test(cmd) || /\bfind\b.*-(delete|exec)\b/i.test(cmd)) categories.add('delete');
+    if (/\b(git\s+push|curl\b[^\n]*(?:-x\s+(?:post|put|delete)|--data|\s-d\s)|wget\b|mailx?\b|sendmail\b|scp\b|rsync\b)/i.test(cmd)) categories.add('send');
+    if (/\b(apt|yum|dnf|zypper|snap|pip|npm|cargo)\s+(install|publish|upload)\b|\b(kubectl|helm)\s+(apply|delete|upgrade|uninstall)\b|\bdocker\s+(push|rm|rmi|prune)\b/i.test(cmd)) categories.add('change');
+    if (/\b(kill|pkill|killall)\b|\bsystemctl\s+(stop|disable|mask|restart)\b/i.test(cmd)) categories.add('close');
+    if (/\b(passwd|chpasswd|useradd|usermod|visudo|ssh-keygen)\b|(^|[\s/])\.ssh\/|authorized_keys/i.test(cmd)) categories.add('credentials');
+  }
+  if (name === 'sftp_write' && !a.append) categories.add('overwrite');
+  if (name === 'sftp_upload') categories.add('overwrite');
+  if (name === 'gui_chord') {
+    const keys = (Array.isArray(a.keys) ? a.keys : []).map((k) => String(k).toLowerCase());
+    const joined = keys.join('+');
+    if (/(alt\+f4|ctrl\+q|control\+q|meta\+q|cmd\+q|super\+q|ctrl\+w|control\+w|meta\+w|cmd\+w|super\+w|ctrl\+shift\+w|control\+shift\+w)/.test(joined)) categories.add('close');
+    if (/(shift\+delete|shift\+forwarddelete)/.test(joined)) categories.add('delete');
+    if (/(ctrl\+alt\+del|control\+alt\+delete)/.test(joined)) categories.add('credentials');
+  }
+  if (name === 'gui_key') {
+    const key = String(a.key || '').toLowerCase();
+    const mods = (Array.isArray(a.modifiers) ? a.modifiers : []).map((k) => String(k).toLowerCase());
+    if ((key === 'f4' && mods.some((m) => m === 'alt')) || ((key === 'q' || key === 'w') && mods.some((m) => m === 'ctrl' || m === 'control'))) categories.add('close');
+    if (key === 'delete' && mods.some((m) => m === 'shift')) categories.add('delete');
+  }
+  if (name === 'gui_type' || name === 'ui_fill' || name === 'gui_clipboard_set') {
+    const text = String(a.text || '');
+    if (/^(?:\*{3,}|password|passwd|密码|口令)$/i.test(text.trim())) categories.add('credentials');
+  }
+  return [...categories];
+}
 
 function stripQuotes(value) {
   const text = String(value || '').trim();
@@ -386,6 +424,7 @@ const PLAN_MODE_READ_TOOLS = new Set([
   'ui_windows',
   'ui_wait',
   'gui_clipboard_get',
+  'gui_wait',
   'todo_write',
   'exit_plan_mode',
 ]);
@@ -476,6 +515,10 @@ function summarizeAction(name, args) {
       return `等待界面条件：${a.condition || ''}${a.text ? ` "${a.text}"` : ''}${a.selector ? ` ${a.selector}` : ''}`;
     case 'gui_inspect':
       return `放大查看远程画面区域${a.ref ? ` ${a.ref}` : ''}`;
+    case 'gui_commands':
+      return `批量执行 GUI 命令：${truncateSummary(redactString(String(a.commands || '').replace(/\s+/g, ' ')))}`;
+    case 'gui_wait':
+      return `等待界面响应 ${a.ms || 0} 毫秒`;
     default:
       return `调用工具 ${name}`;
   }
@@ -581,6 +624,7 @@ function evaluatePolicy(name, rawArgs, context = {}) {
   }
 
   const ruleMatch = evaluatePermissionRules(context.permissionRules, name, args);
+  const categories = classifyActionCategories(name, args);
   let requiresConfirm = false;
   let allowed = true;
   if (blocked) {
@@ -605,6 +649,11 @@ function evaluatePolicy(name, rawArgs, context = {}) {
     // 完全自动：非高危动作全部自动执行；高危操作仍由风险分类器硬性拦截。
     requiresConfirm = false;
   }
+  if (!blocked && categories.some((c) => ALWAYS_ASK_CATEGORIES.has(c))) {
+    requiresConfirm = true;
+    if (!reason) reason = '涉及凭据或敏感信息的操作需要确认';
+  }
+  if (!blocked && categories.includes('close') && mode === 'necessary') requiresConfirm = true;
 
   const redactedArgs = redactDeep(args);
   return {
@@ -614,6 +663,7 @@ function evaluatePolicy(name, rawArgs, context = {}) {
     blocked,
     allowed,
     requiresConfirm,
+    categories,
     reason,
     summary: summarizeAction(name, redactedArgs),
     args: redactedArgs,
@@ -642,6 +692,8 @@ function createConfirmBinding(name, args) {
 
 module.exports = {
   TOOL_RISK,
+  classifyActionCategories,
+  ALWAYS_ASK_CATEGORIES,
   normalizeSafetyMode,
   SAFE_AUTO_TOOLS,
   READ_ONLY_COMMANDS,

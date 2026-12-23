@@ -542,6 +542,18 @@ export function SettingsModal({
                   title="自动压缩上下文"
                   desc="长任务上下文接近上限时，调用当前模型生成交接摘要并替换较早消息，保留最近关键证据与任务目标，避免关键信息被简单截断。"
                 />
+                <Switch
+                  checked={settings.agentFastDecider}
+                  onChange={(v) => onSave({ agentFastDecider: v })}
+                  title="启用快决策模型"
+                  desc="动作前对中风险操作做一次简短风险评估，动作后结合新截图判断是否达成预期；会增加少量模型调用，但可减少盲目重试和错误操作。"
+                />
+                <Switch
+                  checked={settings.agentMcpEnabled}
+                  onChange={(v) => onSave({ agentMcpEnabled: v })}
+                  title="启用本地 MCP 服务"
+                  desc="在 127.0.0.1:8766 提供 Streamable HTTP MCP（Bearer 令牌保存在数据目录 mcp.json），外部 Agent 可通过 lumina_sessions / lumina_run_task / lumina_task_status / lumina_observe / lumina_stop 操控已连接的会话。"
+                />
               </div>
 
               <div className="settings-section-title" style={{ marginTop: 20 }}>
