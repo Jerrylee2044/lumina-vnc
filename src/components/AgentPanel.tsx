@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   AlertTriangle,
   Bot,
@@ -6,6 +6,7 @@ import {
   CircleDot,
   Clock,
   Download,
+  FileUp,
   ListChecks,
   Loader2,
   MessageSquare,
@@ -127,7 +128,9 @@ export function AgentPanel({
   const [confirmReq, setConfirmReq] = useState<ConfirmRequestView | null>(null);
   const [confirmFeedback, setConfirmFeedback] = useState('');
   const [planMode, setPlanMode] = useState<boolean>(Boolean(settings.agentPlanMode));
+  const [planDoc, setPlanDoc] = useState<{ name: string; content: string } | null>(null);
   const [planActive, setPlanActive] = useState(false);
+  const planFileRef = useRef<HTMLInputElement | null>(null);
   const [planUsed, setPlanUsed] = useState(false);
   const [todos, setTodos] = useState<{ content: string; status: string }[]>([]);
   const [busySubmit, setBusySubmit] = useState(false);
@@ -322,8 +325,9 @@ export function AgentPanel({
   const startTask = useCallback(
     async (targetTask: string) => {
       const trimmed = String(targetTask || '').trim();
-      if (!trimmed) {
-        onNotify('请先描述希望 Agent 完成的任务', 'info', 2400);
+      const finalTask = trimmed || (planDoc ? '请分析我上传的变更方案，给出实施命令计划' : '');
+      if (!finalTask) {
+        onNotify('请先描述希望 Agent 完成的任务，或上传变更方案文档', 'info', 2400);
         return;
       }
       if (!connected) {
@@ -332,8 +336,8 @@ export function AgentPanel({
       }
       setBusySubmit(true);
       try {
-        setLastTask(trimmed);
-        setTask(trimmed);
+        setLastTask(finalTask);
+        setTask(finalTask);
         setStatus('starting');
         setSteps([]);
         setLogs([]);
@@ -356,9 +360,10 @@ export function AgentPanel({
           sessionId: session.id,
           connectionId: session.connectionId,
           protocol: session.protocol,
-          task: trimmed,
+          task: finalTask,
           termId: termId || undefined,
-          planMode,
+          planMode: planMode || Boolean(planDoc),
+          changePlan: planDoc ? { name: planDoc.name, content: planDoc.content } : undefined,
           session: {
             name: session.name,
             host: session.isDemo ? 'demo.lumina' : session.host,
@@ -377,8 +382,30 @@ export function AgentPanel({
         setBusySubmit(false);
       }
     },
-    [connected, onNotify, planMode, session, termId]
+    [connected, onNotify, planDoc, planMode, session, termId]
   );
+
+  const handlePlanFileSelect = async (event: ChangeEvent<HTMLInputElement>) => {
+    const input = event.target;
+    const file = input.files && input.files[0];
+    input.value = '';
+    if (!file) return;
+    if (file.size > 256 * 1024) {
+      onNotify('变更方案文件不能超过 256 KB，请精简后再上传', 'error', 3600);
+      return;
+    }
+    try {
+      const content = await file.text();
+      if (!content.trim()) {
+        onNotify('变更方案文件内容为空', 'error', 3000);
+        return;
+      }
+      setPlanDoc({ name: file.name, content: content.slice(0, 200 * 1024) });
+      onNotify(`已加载变更方案：${file.name}`, 'success', 2600);
+    } catch (err) {
+      onNotify(`读取变更方案失败：${errorMessage(err)}`, 'error', 3600);
+    }
+  };
 
   const handleRollbackApply = async () => {
     if (!rollback || rollbackBusy) return;
@@ -770,6 +797,22 @@ export function AgentPanel({
 
       <form className="agent-task-form" onSubmit={handleSubmit}>
         <div className="agent-composer-box">
+          {planDoc && (
+            <div className="agent-plan-doc">
+              <FileUp size={12} />
+              <span className="agent-plan-doc-name" title={planDoc.name}>{planDoc.name}</span>
+              <span className="agent-plan-doc-meta">变更方案 · {planDoc.content.length} 字</span>
+              <button
+                type="button"
+                className="agent-plan-doc-remove"
+                onClick={() => setPlanDoc(null)}
+                disabled={running}
+                aria-label="移除变更方案"
+              >
+                <X size={12} />
+              </button>
+            </div>
+          )}
           <textarea
             className="agent-task-input"
             value={task}
@@ -777,26 +820,44 @@ export function AgentPanel({
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                if (!running && connected && task.trim()) startTask(task);
+                if (!running && connected && (task.trim() || planDoc)) startTask(task);
               }
             }}
             placeholder={
-              session.protocol === 'ssh'
-                ? '描述希望 Agent 在控制台完成的任务，Enter 发送，Shift+Enter 换行…'
-                : '描述希望 Agent 在远程桌面完成的任务，Enter 发送，Shift+Enter 换行…'
+              planDoc
+                ? '已上传变更方案，可补充执行说明；Enter 发送并生成实施命令计划…'
+                : session.protocol === 'ssh'
+                  ? '描述希望 Agent 在控制台完成的任务，Enter 发送，Shift+Enter 换行…'
+                  : '描述希望 Agent 在远程桌面完成的任务，Enter 发送，Shift+Enter 换行…'
             }
             rows={2}
             disabled={running}
             spellCheck={false}
           />
           <div className="agent-composer-bar">
+            <input
+              ref={planFileRef}
+              type="file"
+              className="agent-plan-file-input"
+              accept=".md,.markdown,.txt,.json,.yaml,.yml,.log,.plan"
+              onChange={handlePlanFileSelect}
+            />
             <button
               type="button"
-              className={`agent-plan-toggle ${planMode ? 'on' : ''}`}
-              onClick={() => setPlanMode((v) => !v)}
+              className={`agent-plan-toggle agent-plan-upload ${planDoc ? 'on' : ''}`}
+              onClick={() => planFileRef.current?.click()}
               disabled={running}
-              aria-pressed={planMode}
-              data-tooltip="计划模式：先只读观察并提交执行计划，经你批准后才允许执行修改"
+              data-tooltip="上传变更方案文档：Agent 先理解方案并给出实施命令，经你人工确认后执行；高风险命令需再次确认"
+            >
+              <FileUp size={12} /> {planDoc ? '更换方案' : '上传变更方案'}
+            </button>
+            <button
+              type="button"
+              className={`agent-plan-toggle ${planMode || planDoc ? 'on' : ''}`}
+              onClick={() => setPlanMode((v) => !v)}
+              disabled={running || Boolean(planDoc)}
+              aria-pressed={planMode || Boolean(planDoc)}
+              data-tooltip={planDoc ? '已上传变更方案，自动启用计划确认：先给出实施命令，批准后执行' : '计划模式：先只读观察并提交执行计划，经你批准后才允许执行修改'}
             >
               <ListChecks size={12} /> 计划模式
             </button>
@@ -820,9 +881,9 @@ export function AgentPanel({
                   <Square size={13} fill="currentColor" /> 停止任务
                 </button>
               ) : (
-                <button type="submit" className="btn btn-primary btn-sm agent-run-btn" disabled={busySubmit || !connected || !task.trim()}>
+                <button type="submit" className="btn btn-primary btn-sm agent-run-btn" disabled={busySubmit || !connected || (!task.trim() && !planDoc)}>
                   {busySubmit ? <Loader2 size={14} className="spin" /> : <Play size={14} />}
-                  开始任务
+                  {planDoc ? '生成实施计划' : '开始任务'}
                 </button>
               )}
             </div>
@@ -930,11 +991,19 @@ export function AgentPanel({
               {confirmReq.planReview ? <ListChecks size={20} /> : <ShieldAlert size={20} />}
             </div>
             <div className="modal-head-copy">
-              <h2>{confirmReq.planReview ? 'Agent 请求批准执行计划' : 'Agent 请求执行操作'}</h2>
+              <h2>
+                {confirmReq.planReview
+                  ? 'Agent 请求批准执行计划'
+                  : confirmReq.risk === 'high'
+                    ? 'Agent 请求确认高风险命令'
+                    : 'Agent 请求执行操作'}
+              </h2>
               <p>
                 {confirmReq.planReview
-                  ? '计划模式要求先审阅并批准执行计划；批准后才会退出计划模式并执行修改，之后的动作仍遵循当前权限模式与权限规则。'
-                  : `当前权限模式「${MODE_LABEL[effectiveMode]}」要求确认：请核对将要执行的精确动作内容，确认后才会发送到远程。`}
+                  ? '请核对计划中的实施命令；批准后才会退出计划模式并开始执行，之后的动作仍遵循当前权限模式与权限规则。'
+                  : confirmReq.risk === 'high'
+                    ? '该命令被判定为高风险操作（例如提权、递归删除、系统配置修改等）。必须由你人工确认后才会执行；拒绝将立即中断当前任务。'
+                    : `当前权限模式「${MODE_LABEL[effectiveMode]}」要求确认：请核对将要执行的精确动作内容，确认后才会发送到远程。`}
               </p>
             </div>
           </div>
@@ -973,7 +1042,10 @@ export function AgentPanel({
                   {confirmReq.reason && <span>{confirmReq.reason}</span>}
                 </div>
                 <pre className="agent-confirm-args">{formattedArgs}</pre>
-                <p className="field-hint">确认仅对当前动作生效；动作内容在确认后若发生变化将被系统拒绝执行。</p>
+                <p className="field-hint">
+                  确认仅对当前动作生效；动作内容在确认后若发生变化将被系统拒绝执行。
+                  {confirmReq.risk === 'high' ? ' 高风险命令拒绝或未确认将中断整个任务。' : ''}
+                </p>
               </>
             )}
           </div>

@@ -554,6 +554,7 @@ function evaluatePolicy(name, rawArgs, context = {}) {
   const baseRisk = TOOL_RISK[name] || 'medium';
   let risk = baseRisk;
   let blocked = false;
+  let highRisk = false;
   let reason = '';
 
   if (baseRisk === 'high') {
@@ -565,8 +566,14 @@ function evaluatePolicy(name, rawArgs, context = {}) {
     const analyzed = analyzeShellCommand(args.command);
     risk = analyzed.risk;
     if (analyzed.blocked) {
-      blocked = true;
-      reason = analyzed.reason;
+      if (context.allowHighRiskConfirm) {
+        highRisk = true;
+        risk = 'high';
+        reason = `${analyzed.reason}（高风险命令，需要人工确认）`;
+      } else {
+        blocked = true;
+        reason = analyzed.reason;
+      }
     } else {
       reason = analyzed.reason;
     }
@@ -649,6 +656,9 @@ function evaluatePolicy(name, rawArgs, context = {}) {
     // 完全自动：非高危动作全部自动执行；高危操作仍由风险分类器硬性拦截。
     requiresConfirm = false;
   }
+  if (!blocked && highRisk) {
+    requiresConfirm = true;
+  }
   if (!blocked && categories.some((c) => ALWAYS_ASK_CATEGORIES.has(c))) {
     requiresConfirm = true;
     if (!reason) reason = '涉及凭据或敏感信息的操作需要确认';
@@ -661,6 +671,7 @@ function evaluatePolicy(name, rawArgs, context = {}) {
     mode,
     risk,
     blocked,
+    highRisk,
     allowed,
     requiresConfirm,
     categories,

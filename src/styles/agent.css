@@ -1071,3 +1071,67 @@
   line-height: 1.55;
   color: #fca5a5;
 }
+
+/* Change plan upload */
+.agent-plan-file-input {
+  display: none;
+}
+
+.agent-plan-doc {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 10px 0;
+  padding: 5px 8px;
+  border-radius: 9px;
+  border: 1px solid rgba(167, 139, 250, 0.32);
+  background: rgba(139, 92, 246, 0.1);
+  color: var(--text-2);
+  font-size: 11px;
+  min-width: 0;
+}
+
+.agent-plan-doc-name {
+  font-weight: 600;
+  color: var(--text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.agent-plan-doc-meta {
+  flex-shrink: 0;
+  color: var(--text-3);
+  font-size: 10px;
+}
+
+.agent-plan-doc-remove {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  border: none;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.agent-plan-doc-remove:hover:not(:disabled) {
+  color: #f87171;
+  background: rgba(248, 113, 113, 0.12);
+}
+
+.agent-plan-upload.on {
+  color: #c4b5fd;
+  border-color: rgba(167, 139, 250, 0.4);
+  background: rgba(139, 92, 246, 0.14);
+}
+
+.agent-high-risk-hint {
+  color: #f87171;
+}

@@ -2,7 +2,7 @@
 
 本文档面向参与 Lumina 开发与维护的工程师，覆盖环境准备、架构与模块地图、Agent 运行时约定、安全规则、测试体系、打包发布流程和常见调试方法。面向用户的安装与使用说明见根目录 [README.md](../README.md)，版本演进与问题排查记录见 [DEVELOPMENT_LOG.md](DEVELOPMENT_LOG.md)。
 
-> 当前版本：v1.6.6（2026-12-24）。项目开发目录：`/home/jerrylee/Project/Lumina`（Git 仓库）。
+> 当前版本：v1.7.0（2026-12-24）。项目开发目录：`/home/jerrylee/Project/Lumina`（Git 仓库）。
 
 ## 1. 快速开始
 
@@ -196,6 +196,7 @@ User → AgentPanel → window.lumina.agent.start (IPC)
 - **自动验证**：`ACT_TOOL_RE` 动作后默认重新观察；GUI 动作优先通过 `FrameRing` 帧差（均值或明显变化像素占比）与 `wait_change_ms` 判断 `changed`；连续 6 次无变化触发无进展停止。`ssh_exec` 以退出码与结果验证。
 - **上下文压缩**：超过阈值（默认约 32k 字符，至少 3 步）调用模型生成交接摘要，保留用户任务与最近消息，维持 tool 配对；失败回退确定性裁剪（`compactMessages`，最多保留最近 2 张截图、工具输出截断、总上限约 48k 字符）。
 - **Plan 模式**：只允许白名单只读工具/只读命令；`exit_plan_mode` 弹出计划审阅确认，批准后退出计划模式，拒绝可带反馈；计划审批与普通动作确认都使用 `createConfirmBinding` 哈希绑定，确认后内容变化必须拒绝执行。
+- **变更方案流程**：`agent.start` 可携带 `changePlan: { name, content }`（限制 200 KB 文本）；存在方案时强制开启计划模式并把方案全文注入用户消息与系统提示，要求先只读核查并通过 `exit_plan_mode` 提交逐条实施命令，批准后才执行。批准后 `evaluatePolicy` 以 `allowHighRiskConfirm` 将 `ssh_exec` 高风险分类转为 `highRisk` + `requiresConfirm`（仅限该流程，默认仍硬拦截）；高风险确认被拒绝或未通过时抛出 `AgentStopError('high_risk_aborted')` 立即中断任务。
 - **流式与批量**：`createModelClient` 支持 SSE 流式，`gui_commands` 的 `commands` 参数可流式增量解析并逐行执行；执行中的每行仍走策略与确认。批量任一失败/拦截跳过后续行，批次结束统一验证。
 - **快决策器**：配置后对非只读/低风险动作做风险打分（默认阈值 0.6 转确认），对 GUI 动作后截图做语义完成度判断；不可用时降级为规则与截图哈希，不阻塞主流程。
 - **回退追踪**：`TaskChangeTracker` 在任务首次修改前初始化基线；结束时生成差异记录并通过 `rollback` 事件发给面板；回退前只做预览，用户确认后执行并清理快照；审计记录 `task_changes`。修改远程状态的新工具需接入该追踪并把后台进程号以 `PID=<数字>` 输出。

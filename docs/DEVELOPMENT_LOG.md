@@ -2,7 +2,7 @@
 
 本文档按时间顺序记录 Lumina 从初始版本到当前版本的关键需求、技术决策、问题根因、实现方案与验证结果，作为开发文档（[DEVELOPMENT.md](DEVELOPMENT.md)）的补充。记录以 Git 提交与发布 tag 为依据，日期为开发日期（Asia/Shanghai）。
 
-> 记录时间范围：2026-12-19 ～ 2026-12-24。当前版本 v1.6.6。
+> 记录时间范围：2026-12-19 ～ 2026-12-24。当前版本 v1.7.0。
 
 ## 版本里程碑总览
 
@@ -144,6 +144,16 @@
 - 模型客户端在流式（SSE `delta.reasoning_content`）与非流式响应中保留思考内容，并在构造助手工具调用消息时回传 `reasoning_content`，修复 DeepSeek 思考模式后续请求返回 HTTP 400（"The `reasoning_content` in the thinking mode must be passed back to the API"）导致任务中止的问题。
 - 补齐翻页键别名：`Next/PgDn` → PageDown、`Prior/PgUp` → PageUp，键名解析忽略空格/下划线/连字符；修复 `按下按键：Next` 报“无法识别按键”。
 - `test-agent-core` 增至 102 项。
+
+### v1.7.0 上传变更方案、批准后执行与高风险人工确认
+
+**需求**：上传变更方案文档 → Agent 理解方案并给出实施命令 → 人工确认后执行；执行中涉及高风险命令必须人工确认，否则中断执行。
+
+**实现**：
+- Agent 面板新增「上传变更方案」：支持 Markdown/TXT/JSON/YAML 等文本文件（≤256 KB），显示已加载方案并可移除/更换；上传方案后自动启用并锁定计划模式，按钮变为「生成实施计划」。
+- 运行时 `AgentRuntime` 接收 `changePlan`：把方案全文注入提示词，强制开启计划模式，要求 Agent 先做必要只读核查，再通过 `exit_plan_mode` 逐条列出实施命令、涉及路径、风险与验证方式；用户批准后才退出计划模式并执行。
+- 高风险确认：`evaluatePolicy` 新增 `allowHighRiskConfirm`（仅在已批准变更方案流程生效），把原本硬拦截的 `ssh_exec` 高风险命令转为 `highRisk + requiresConfirm`；确认弹窗显示高风险提示，拒绝或未确认抛出 `high_risk_aborted` 立即中断任务；默认模式（未上传变更方案）仍保持原硬拦截策略。
+- `test-agent-core` 增至 105 项；`e2e-agent` 17 项、`test-agent-ssh` 16 项回归通过。
 
 ### 测试与验证演进
 

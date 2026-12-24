@@ -408,6 +408,7 @@ class AgentManager {
       tracker,
       tools,
       audit,
+      changePlan: options.changePlan || null,
       emit: emitToRenderer,
       confirm,
       settings: {

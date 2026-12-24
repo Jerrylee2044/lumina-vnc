@@ -549,6 +549,18 @@ const GUI_ACT_TOOL_RE = /^(gui_click|gui_move|gui_scroll|gui_type|gui_key|gui_ch
 const CHANGE_SENSITIVE_RE = /^(gui_click|gui_type|gui_key|gui_chord|ui_click|ui_fill|ui_toggle|ui_select|ui_expand|ui_focus_window)$/;
 const PARALLEL_READ_TOOLS = new Set(['ssh_system_status', 'ssh_list_processes', 'ssh_exec', 'observe_terminal', 'sftp_list', 'sftp_read']);
 
+function normalizeChangePlan(input) {
+  if (!input) return null;
+  const raw = typeof input === 'string' ? { name: '变更方案.md', content: input } : input;
+  if (!raw || typeof raw !== 'object') return null;
+  const content = String(raw.content || '').slice(0, 200 * 1024);
+  if (!content.trim()) return null;
+  return {
+    name: String(raw.name || '变更方案').replace(/[\r\n]+/g, ' ').trim().slice(0, 200) || '变更方案',
+    content,
+  };
+}
+
 class AgentRuntime {
   constructor(deps = {}) {
     this.model = deps.modelClient;
@@ -580,7 +592,9 @@ class AgentRuntime {
       : Math.min(300000, Math.max(5000, (Number(this.settings.modelTimeoutSec) || 90) * 1000));
     this.safetyMode = normalizeSafetyMode(this.settings.safetyMode);
     this.vision = this.settings.vision !== false;
-    this.planMode = Boolean(this.settings.planMode);
+    this.changePlan = normalizeChangePlan(deps.changePlan);
+    this.planApproved = false;
+    this.planMode = Boolean(this.settings.planMode) || Boolean(this.changePlan);
     this.autoCompact = this.settings.autoCompact !== false;
     this.permissionRules = this.settings.permissionRules || '';
     this.compactTriggerChars = Number(this.settings.compactTriggerChars) > 0 ? Number(this.settings.compactTriggerChars) : 32000;
@@ -740,6 +754,7 @@ class AgentRuntime {
         throw new AgentStopError('确认绑定校验失败：计划内容在确认后发生变化，已停止执行', 'confirm_mismatch');
       }
       this.planMode = false;
+      this.planApproved = true;
       this._emit({ type: 'plan_mode', active: false, step: stepCount });
       this._log('info', '用户已批准执行计划，已退出计划模式', { step: stepCount, tool: 'exit_plan_mode' });
       return {
@@ -769,6 +784,7 @@ class AgentRuntime {
                 safetyMode: this.safetyMode,
                 localRoots: this.settings.localRoots,
                 permissionRules: this.permissionRules,
+                allowHighRiskConfirm: Boolean(this.changePlan && this.planApproved),
               });
               this._audit({
                 type: 'tool_call',
@@ -884,6 +900,17 @@ class AgentRuntime {
                   returnedHash: confirmResult && confirmResult.actionHash ? confirmResult.actionHash : null,
                 });
                 if (!approved) {
+                  if (decision.highRisk) {
+                    this._log('error', `高风险命令未获得人工确认，已中断执行：${decision.summary}`, { step: stepCount, tool: call.name });
+                    this._audit({
+                      type: 'high_risk_denied',
+                      step: stepCount,
+                      tool: call.name,
+                      summary: decision.summary,
+                      confirmId,
+                    });
+                    throw new AgentStopError('高风险命令未获得人工确认，已中断执行', 'high_risk_aborted');
+                  }
                   result = { success: false, denied: true, error: '用户拒绝了该操作，请重新规划或结束任务' };
                   this._log('warn', `用户拒绝了操作：${decision.summary}`, { step: stepCount, tool: call.name });
                 } else {
@@ -962,18 +989,40 @@ class AgentRuntime {
   }
 
   async run(taskInput) {
-    const taskText = redactString(String(taskInput == null ? '' : taskInput).trim(), this.secrets);
+    const rawTask = String(taskInput == null ? '' : taskInput).trim();
+    const taskText = redactString(rawTask || (this.changePlan ? '请分析上传的变更方案并给出实施命令' : ''), this.secrets);
     if (!taskText) {
       const err = { status: 'error', taskId: this.taskId, result: '', error: '任务内容不能为空' };
       this._emit({ type: 'state', status: 'error', error: err.error });
       return err;
     }
+    if (this.changePlan) this.planMode = true;
     const startedAt = this.now();
     const deadline = startedAt + this.taskTimeoutMs;
     const signal = this.abortController.signal;
+    const systemParts = [buildSystemPrompt(this.session, { ...this.settings, planMode: this.planMode })];
+    if (this.changePlan) {
+      systemParts.push([
+        `## 变更方案执行流程（${this.changePlan.name}）`,
+        '用户上传了变更方案文档，当前强制开启计划模式，必须按以下流程执行：',
+        '1. 仔细阅读下方用户消息中的变更方案全文，理解目标、范围与约束；只做必要的只读核查（系统状态、只读命令、查看文件等）。',
+        '2. 调用 exit_plan_mode 提交实施计划。计划必须逐条列出准备执行的具体命令（保留完整命令文本）、涉及路径、风险点与验证方式，供用户人工确认；计划中不得包含与方案无关的操作。',
+        '3. 用户批准前不得执行任何会改变远程状态的操作。用户拒绝或提出反馈时，根据反馈修改计划后重新提交。',
+        '4. 用户批准后严格按已批准的计划执行。执行期间若某条命令被判定为高风险，系统会要求用户再次人工确认；未获确认或用户拒绝时任务将立即中断。',
+      ].join('\n'));
+    }
+    const userParts = [`任务：${taskText}`];
+    if (this.changePlan) {
+      userParts.push(`变更方案《${this.changePlan.name}》内容如下：
+<<<PLAN
+${this.changePlan.content}
+PLAN>>>
+
+请先理解方案并提交实施命令计划，等待人工确认后再执行。`);
+    }
     const messages = [
-      { role: 'system', content: buildSystemPrompt(this.session, this.settings) },
-      { role: 'user', content: `任务：${taskText}` },
+      { role: 'system', content: systemParts.join('\n\n') },
+      { role: 'user', content: userParts.join('\n\n') },
     ];
     let finalResult = '';
     let status = 'done';
@@ -1003,7 +1052,14 @@ class AgentRuntime {
 
     this._currentTask = { onCancel: () => {} };
     this._emit({ type: 'state', status: 'running', startedAt, safetyMode: this.safetyMode, planMode: this.planMode, task: taskText });
-    this._audit({ type: 'task_start', task: taskText, protocol: this.session.protocol, safetyMode: this.safetyMode, planMode: this.planMode });
+    this._audit({
+      type: 'task_start',
+      task: taskText,
+      protocol: this.session.protocol,
+      safetyMode: this.safetyMode,
+      planMode: this.planMode,
+      changePlan: this.changePlan ? this.changePlan.name : undefined,
+    });
     this._log('info', `Agent 已启动（权限模式：${this.safetyMode === 'always' ? '始终询问' : this.safetyMode === 'necessary' ? '必要时询问' : '完全自动'}${this.planMode ? '；计划模式：开启' : ''}）`);
     if (this.planMode) this._emit({ type: 'plan_mode', active: true, step: 0 });
 

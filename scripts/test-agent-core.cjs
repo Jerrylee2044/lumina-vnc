@@ -113,6 +113,14 @@ async function main() {
         }
       }
       check('high-risk classifier blocks destructive/system/credential operations even in full mode', allBlocked, missed.join(' | '));
+      const hrBlocked = evalP('ssh_exec', { command: 'sudo rm -rf /tmp/demo-high-risk' }, 'full');
+      const hrConfirmable = evaluatePolicy('ssh_exec', { command: 'sudo rm -rf /tmp/demo-high-risk' }, { safetyMode: 'full', allowHighRiskConfirm: true });
+      check(
+        'approved change plans can turn high-risk commands into explicit manual confirmations',
+        hrBlocked.blocked && !hrBlocked.allowed && !hrBlocked.highRisk &&
+          hrConfirmable.allowed && !hrConfirmable.blocked && hrConfirmable.requiresConfirm && hrConfirmable.highRisk && hrConfirmable.risk === 'high' && String(hrConfirmable.reason).includes('高风险'),
+        JSON.stringify({ blocked: hrBlocked.blocked, confirm: hrConfirmable.requiresConfirm, highRisk: hrConfirmable.highRisk })
+      );
 
       const traversal = evalP('sftp_read', { path: '/home/user/../../etc/shadow' }, 'full');
       const outsideLocal = evalP('sftp_upload', { localPath: '/etc/passwd', remotePath: '/tmp/passwd' }, 'full');
@@ -136,7 +144,7 @@ async function main() {
     }
 
     /* ---------------- runtime helpers ---------------- */
-    const makeRuntime = ({ script, handlers = {}, settings = {}, confirm, autoVerify = true, session = {}, timeoutOverrides = {}, decider = null, stream = false, tracker = null }) => {
+    const makeRuntime = ({ script, handlers = {}, settings = {}, confirm, autoVerify = true, session = {}, timeoutOverrides = {}, decider = null, stream = false, tracker = null, changePlan = null }) => {
       const calls = [];
       const events = [];
       const audits = [];
@@ -219,6 +227,7 @@ async function main() {
         decider,
         tracker,
         tools,
+        changePlan,
         audit: { append: (entry) => audits.push(entry) },
         emit: (e) => events.push(e),
         confirm: confirm || (async () => ({ approved: true })),
@@ -921,6 +930,69 @@ async function main() {
         'rejected plan with feedback keeps plan mode active and lets the model revise and resubmit',
         resReject.status === 'done' && rejectConfirmCalls.length === 2 && feedbackSeen && rejectConfirmCalls[1].args.plan.includes('修订计划'),
         JSON.stringify({ status: resReject.status, confirms: rejectConfirmCalls.length, feedbackSeen })
+      );
+    }
+
+    /* ---------------- runtime: uploaded change plan flow ---------------- */
+    {
+      const planDoc = { name: 'cleanup.md', content: '# 清理方案\n请在确认后删除 /tmp/lumina-danger 目录。' };
+      const confirmCalls = [];
+      const rejectedRun = makeRuntime({
+        script: [
+          { toolCalls: [{ name: 'exit_plan_mode', args: { plan: '1. 执行 rm -rf /tmp/lumina-danger\n2. 验证目录已删除', summary: '清理临时目录' } }] },
+          { toolCalls: [{ name: 'ssh_exec', args: { command: 'rm -rf /tmp/lumina-danger' } }] },
+          { content: '不应到达', toolCalls: [] },
+        ],
+        handlers: { ssh_exec: () => ({ success: true, exitCode: 0, stdout: 'ok', stderr: '' }) },
+        confirm: async (payload) => {
+          confirmCalls.push(payload);
+          if (payload.planReview) return { approved: true, actionHash: payload.actionHash };
+          return { approved: false, actionHash: payload.actionHash };
+        },
+        settings: { safetyMode: 'full', planMode: false },
+        changePlan: planDoc,
+      });
+      const rejectedRes = await rejectedRun.runtime.run('');
+      const firstMessages = rejectedRun.modelCalls[0].messages;
+      const firstSystem = firstMessages.find((m) => m.role === 'system');
+      const firstUser = firstMessages.find((m) => m.role === 'user');
+      const planEvents = rejectedRun.events.filter((e) => e.type === 'plan_mode');
+      const highConfirm = confirmCalls.find((c) => c.tool === 'ssh_exec');
+      check(
+        'uploaded change plan forces plan approval and high-risk commands require manual confirmation before execution',
+        rejectedRes.status === 'error' &&
+          String(rejectedRes.error).includes('高风险') && String(rejectedRes.error).includes('中断') &&
+          firstSystem && String(firstSystem.content).includes('变更方案执行流程') &&
+          firstUser && String(firstUser.content).includes('# 清理方案') && String(firstUser.content).includes('cleanup.md') &&
+          planEvents.some((e) => e.active === true) &&
+          confirmCalls.length === 2 && confirmCalls[0].planReview === true && confirmCalls[0].args.plan.includes('rm -rf /tmp/lumina-danger') &&
+          highConfirm && highConfirm.risk === 'high' && String(highConfirm.reason).includes('高风险') &&
+          !rejectedRun.calls.some((c) => c.name === 'ssh_exec'),
+        JSON.stringify({ status: rejectedRes.status, error: rejectedRes.error, confirms: confirmCalls.map((c) => c.tool), calls: rejectedRun.calls.map((c) => c.name) })
+      );
+
+      const approvedCalls = [];
+      const approvedRun = makeRuntime({
+        script: [
+          { toolCalls: [{ name: 'exit_plan_mode', args: { plan: '1. 执行 rm -rf /tmp/lumina-danger', summary: '清理临时目录' } }] },
+          { toolCalls: [{ name: 'ssh_exec', args: { command: 'rm -rf /tmp/lumina-danger' } }] },
+          { content: '已按方案执行完成。', toolCalls: [] },
+        ],
+        handlers: { ssh_exec: () => ({ success: true, exitCode: 0, stdout: 'removed', stderr: '' }) },
+        confirm: async (payload) => {
+          approvedCalls.push(payload);
+          return { approved: true, actionHash: payload.actionHash };
+        },
+        settings: { safetyMode: 'full', planMode: false },
+        changePlan: planDoc,
+      });
+      const approvedRes = await approvedRun.runtime.run('');
+      check(
+        'approved change plan executes high-risk commands only after explicit confirmation',
+        approvedRes.status === 'done' &&
+          approvedCalls.length === 2 && approvedCalls[1].tool === 'ssh_exec' && approvedCalls[1].risk === 'high' &&
+          approvedRun.calls.filter((c) => c.name === 'ssh_exec').length === 1,
+        JSON.stringify({ status: approvedRes.status, confirms: approvedCalls.map((c) => `${c.tool}:${c.risk}`), calls: approvedRun.calls.map((c) => c.name) })
       );
     }
 
