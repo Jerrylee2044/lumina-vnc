@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const { execFileSync } = require('child_process');
 const { Server, Client } = require('ssh2');
 const { SshAgentAdapter } = require('../electron/agent/ssh-adapter.cjs');
 const { SshTerminalManager } = require('../electron/ssh-terminal.cjs');
@@ -47,15 +48,17 @@ const check = (name, cond, extra = '') => {
                 const line = lineBuffer;
                 lineBuffer = '';
                 shellLines.push(line);
-                stream.write(`${line}\r\n`);
-                const tokenMatch = line.match(/__lumina_t_([0-9a-f]+)=/);
+                const tokenMatch = line.match(/__LUMINA_AGENT_START_([0-9a-f]+)__/);
                 if (!tokenMatch) {
-                  stream.write('mock-shell$ ');
+                  stream.write(`${line}\r\nmock-shell$ `);
                   continue;
                 }
+                if (!line.includes('noecho-test')) stream.write(`${line}\r\n`);
                 const token = tokenMatch[1];
-                const cmdMatch = line.match(/LC_ALL=C sh -c '(.*?)'; __lumina_rc=/);
-                const command = cmdMatch ? cmdMatch[1] : '';
+                const payloadMatch = line.match(/printf '%b' ('(?:[^']|'\\'')*')\)/);
+                const command = payloadMatch
+                  ? execFileSync('/bin/sh', ['-c', `printf '%b' ${payloadMatch[1]}`], { encoding: 'utf8' }).replace(/\n+$/, '')
+                  : '';
                 if (command.includes('hang')) {
                   // Wait for Ctrl+C from timeout/cancel path.
                   continue;
@@ -77,7 +80,9 @@ const check = (name, cond, extra = '') => {
                 } else {
                   output = `mock-console-output:${command}`;
                 }
-                stream.write(`\r\n__LUMINA_AGENT_START_${token}__\r\n${output.replace(/\n/g, '\r\n')}\r\n__LUMINA_AGENT_END_${token}__:0\r\nmock-shell$ `);
+                const startSeq = `\x1b]777;__LUMINA_AGENT_START_${token}__\x07`;
+                const endSeq = `\x1b]777;__LUMINA_AGENT_END_${token}__:0\x07`;
+                stream.write(`${startSeq}${output.replace(/\n/g, '\r\n')}\r\n${endSeq}mock-shell$ `);
                 continue;
               }
               lineBuffer += ch;
@@ -216,7 +221,29 @@ const check = (name, cond, extra = '') => {
   const consoleRes = await termManager.execInTerminal(termId, 'df -h', { timeoutMs: 3000 });
   const consoleVisible = terminalData.join('');
   check('Agent command executes in the visible interactive console and returns structured output', consoleRes.success && consoleRes.exitCode === 0 && consoleRes.stdout.includes('mock-console-output:df -h') && consoleRes.executedIn === 'terminal', JSON.stringify({ exit: consoleRes.exitCode, out: consoleRes.stdout }));
-  check('console stream emits the typed command and its live output to the terminal renderer', consoleVisible.includes('LC_ALL=C sh -c \'df -h\'') && consoleVisible.includes('__LUMINA_AGENT_START_') && consoleVisible.includes('mock-console-output:df -h') && consoleVisible.includes('__LUMINA_AGENT_END_'), consoleVisible.slice(-160));
+  check(
+    'console stream shows the plain command instead of the internal wrapper',
+    consoleVisible.includes('mock-shell$ df -h\r\n') && consoleVisible.includes('mock-console-output:df -h') && !consoleVisible.includes('__LUMINA_AGENT_START_') && !consoleVisible.includes('printf'),
+    JSON.stringify(consoleVisible.slice(0, 200))
+  );
+
+  const multilineStart = terminalData.length;
+  const multilineRes = await termManager.execInTerminal(termId, 'echo first\necho second', { timeoutMs: 3000 });
+  const multilineVisible = terminalData.slice(multilineStart).join('');
+  check(
+    'multi-line Agent command is displayed as plain multi-line shell without continuation prompts',
+    multilineRes.success && multilineRes.stdout.includes('echo first\necho second') && multilineVisible.includes('echo first\r\necho second\r\n') && !multilineVisible.includes('> ') && !multilineVisible.includes('printf'),
+    JSON.stringify({ out: multilineRes.stdout, visible: multilineVisible.slice(0, 200) })
+  );
+
+  const noEchoStart = terminalData.length;
+  const noEchoRes = await termManager.execInTerminal(termId, 'echo noecho-test', { timeoutMs: 3000 });
+  const noEchoVisible = terminalData.slice(noEchoStart).join('');
+  check(
+    'Agent command still renders the plain command when the remote shell does not echo input',
+    noEchoRes.success && noEchoVisible.includes('echo noecho-test\r\n') && noEchoVisible.includes('mock-console-output:echo noecho-test') && !noEchoVisible.includes('__LUMINA_AGENT_START_'),
+    JSON.stringify(noEchoVisible.slice(0, 200))
+  );
 
   const shellExec = new TerminalShellExecutor(termManager, { termId, connectionId: 'conn-console' });
   check('terminal shell executor reports active console session', shellExec.hasSession() === true, 'session');

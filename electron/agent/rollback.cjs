@@ -179,11 +179,26 @@ function buildRollbackScript(record) {
     lines.push(`if [ -e ${src} ] || [ -L ${src} ]; then mkdir -p "$(dirname ${dst})" 2>/dev/null || true; if cp -a -- ${src} ${dst} 2>/dev/null; then echo "restored ${normalizePosix(item.path)}"; else echo "__FAIL__restore ${normalizePosix(item.path)}"; fi; else echo "__FAIL__missing-backup ${normalizePosix(item.path)}"; fi`);
   }
   lines.push('echo "__REMOVE__"');
+  lines.push('REMOVED=0');
+  lines.push('if [ -n "$STATE" ] && [ -s "$STATE/new.txt" ]; then');
+  lines.push('  while IFS= read -r f; do');
+  lines.push('    case "$f" in');
+  lines.push('      "$HOME_DIR"/*)');
+  lines.push('        case "$f" in');
+  lines.push('          "$HOME_DIR/.lumina"|"$HOME_DIR/.lumina/"*|"$HOME_DIR/.cache"|"$HOME_DIR/.cache/"*|"$HOME_DIR/.npm"|"$HOME_DIR/.npm/"*|"$HOME_DIR/snap"|"$HOME_DIR/snap/"*|"$HOME_DIR/.local/share/Trash"|"$HOME_DIR/.local/share/Trash/"*) ;;');
+  lines.push('          *) if [ -e "$f" ] || [ -L "$f" ]; then if rm -rf -- "$f" 2>/dev/null; then REMOVED=$((REMOVED+1)); else echo "__FAIL__remove $f"; fi; fi ;;');
+  lines.push('        esac');
+  lines.push('        ;;');
+  lines.push('    esac');
+  lines.push('  done < "$STATE/new.txt"');
+  lines.push('fi');
   for (const target of deletions) {
     const t = shQuote(target);
-    lines.push(`if [ ${t} != "/" ] && [ ${t} != "$HOME_DIR" ] && { [ -e ${t} ] || [ -L ${t} ]; }; then if rm -rf -- ${t} 2>/dev/null; then echo "removed ${target}"; else echo "__FAIL__remove ${target}"; fi; fi`);
+    lines.push(
+      `f=${t}; if [ "$f" != "/" ] && [ "$f" != "$HOME_DIR" ] && { [ -e "$f" ] || [ -L "$f" ]; }; then if rm -rf -- "$f" 2>/dev/null; then REMOVED=$((REMOVED+1)); else echo "__FAIL__remove $f"; fi; fi`
+    );
   }
-  lines.push('echo "__CLEANUP__"');
+  lines.push('echo "removed $REMOVED"');
   lines.push('if [ -n "$STATE" ] && [ "$STATE" != "/" ] && [ "$STATE" != "$HOME_DIR" ]; then rm -rf -- "$STATE" 2>/dev/null || true; fi');
   lines.push('rmdir "$HOME_DIR/.lumina/agent-tasks" "$HOME_DIR/.lumina" 2>/dev/null || true');
   lines.push('echo "__END__"');
@@ -245,9 +260,40 @@ function parseRollbackOutput(stdout) {
   return { failures, actions, done: lines.includes('__END__') };
 }
 
-function runScript(adapter, script, { timeoutMs = 25000 } = {}) {
+const INLINE_SCRIPT_COMMAND_LIMIT = 48 * 1024;
+
+async function runScript(adapter, script, { timeoutMs = 25000 } = {}) {
   const encoded = Buffer.from(script, 'utf8').toString('base64');
-  return adapter.exec(`printf '%s' '${encoded}' | base64 -d | bash`, { timeoutMs });
+  const inline = `printf '%s' '${encoded}' | base64 -d | bash`;
+  if (inline.length <= INLINE_SCRIPT_COMMAND_LIMIT || typeof adapter.writeFile !== 'function') {
+    return adapter.exec(inline, { timeoutMs });
+  }
+  const remotePath = `/tmp/.lumina-script-${crypto.randomBytes(8).toString('hex')}.sh`;
+  try {
+    await adapter.writeFile(remotePath, script);
+  } catch (err) {
+    return {
+      success: false,
+      exitCode: null,
+      stdout: '',
+      stderr: '',
+      error: `无法上传回退脚本：${err && err.message ? err.message : String(err)}`,
+    };
+  }
+  try {
+    return await adapter.exec(
+      `bash ${shQuote(remotePath)}; __lumina_rc=$?; rm -f ${shQuote(remotePath)}; exit "$__lumina_rc"`,
+      { timeoutMs }
+    );
+  } catch (err) {
+    return {
+      success: false,
+      exitCode: null,
+      stdout: '',
+      stderr: '',
+      error: err && err.message ? err.message : String(err),
+    };
+  }
 }
 
 function resolveSftpTarget(home, input) {

@@ -7,7 +7,7 @@
 ![Electron](https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white)
 ![noVNC](https://img.shields.io/badge/noVNC-1.7-6c63ff.svg)
-![Version](https://img.shields.io/badge/version-1.6.3-8b7bff.svg)
+![Version](https://img.shields.io/badge/version-1.6.4-8b7bff.svg)
 
 Lumina VNC 是一款基于 **Electron + React + noVNC + Guacamole/FreeRDP + IronRDP + xterm.js** 的现代远程连接客户端，支持 VNC、RDP（Windows 远程桌面）、SSH（交互式终端）与 SFTP，并内置 **远程会话 Agent** 自动化能力。它把命令行工具的强大能力装进一个精致、顺手的桌面应用：多标签会话、X509Plain/TLS、SSH 终端、跳板机、主机指纹校验、一键初始化远程桌面、远程资源监控、SFTP、灵活缩放与画质控制、剪贴板同步、全分辨率截图、WebM / asciicast 会话录制、命令面板、主题系统，以及可观察、可计划、可确认、可审计的远程任务自动化。
 
@@ -218,8 +218,8 @@ npm run dist:dir          # 生成 release/linux-unpacked
 ### 构建 Debian 安装包
 
 ```bash
-npm run dist:deb          # 生成 release/Lumina-VNC-1.6.3-amd64.deb
-sudo dpkg -i release/Lumina-VNC-1.6.3-amd64.deb
+npm run dist:deb          # 生成 release/Lumina-VNC-1.6.4-amd64.deb
+sudo dpkg -i release/Lumina-VNC-1.6.4-amd64.deb
 ```
 
 Debian/Ubuntu 系也可直接从 GitHub Releases 下载 `.deb` 安装包。
@@ -236,14 +236,14 @@ Debian/Ubuntu 系也可直接从 GitHub Releases 下载 `.deb` 安装包。
 ./scripts/uninstall-local.sh
 ```
 
-> 打包便携版 AppImage：`npm run dist`，产物位于 `release/Lumina-VNC-1.6.3-x86_64.AppImage`；Debian 安装包使用 `npm run dist:deb`（需要网络下载 electron-builder 的打包工具）。
+> 打包便携版 AppImage：`npm run dist`，产物位于 `release/Lumina-VNC-1.6.4-x86_64.AppImage`；Debian 安装包使用 `npm run dist:deb`（需要网络下载 electron-builder 的打包工具）。
 
 ### 构建 Windows 安装包
 
 在 Linux 上可直接交叉构建 Windows x64 NSIS 安装器：
 
 ```bash
-npm run dist:win          # 生成 release/Lumina-VNC-Setup-1.6.3-x64.exe
+npm run dist:win          # 生成 release/Lumina-VNC-Setup-1.6.4-x64.exe
 ```
 
 安装器支持自选安装目录、桌面快捷方式与开始菜单快捷方式，未配置代码签名证书时 Windows 可能显示 SmartScreen 提示。
@@ -561,6 +561,8 @@ A：通过“设置 → 数据与安全 → 导出配置”导出连接与设置
 ## 开发与测试
 
 > 更完整的开发指南（环境、架构、模块地图、Agent 约定、安全基线、打包发布流程）见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)；版本演进、问题根因与决策记录见 [docs/DEVELOPMENT_LOG.md](docs/DEVELOPMENT_LOG.md)。
+>
+> 版本号规则（A.B.C）：A = 新增大功能，B = 现有功能增加新特性，C = 现有功能/特性修复 Bug；发布时按改动性质递增对应位。
 
 ```bash
 npm run build              # TypeScript 检查 + Vite 生产构建
@@ -599,7 +601,7 @@ npm run mock-vnc -- --port 5901 --auth vnc --fail-first
 ## 开发文档与过程记录
 
 - [开发文档（docs/DEVELOPMENT.md）](docs/DEVELOPMENT.md)：环境准备、仓库结构与模块地图、架构与数据流、IPC/存储约定、Agent 开发指南、测试体系、打包发布流程、安全基线与贡献约定。
-- [开发过程记录（docs/DEVELOPMENT_LOG.md）](docs/DEVELOPMENT_LOG.md)：v1.0.x → v1.6.3 的版本里程碑、关键需求、问题根因、实现方案与验证结果，以及工程经验记录。
+- [开发过程记录（docs/DEVELOPMENT_LOG.md）](docs/DEVELOPMENT_LOG.md)：v1.0.x → v1.6.4 的版本里程碑、关键需求、问题根因、实现方案与验证结果，以及工程经验记录。
 
 ## 项目结构
 

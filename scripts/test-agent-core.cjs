@@ -12,7 +12,7 @@ const { SessionHarness, parseSnapshotData } = require('../electron/agent/harness
 const { FrameRing } = require('../electron/agent/frame-ring.cjs');
 const { parseBatch, parseLine, extractJsonStringField } = require('../electron/agent/commands.cjs');
 const { LuminaMcpServer } = require('../electron/agent/mcp-server.cjs');
-const { TaskChangeTracker, applyRollback, collapsePaths, resolveSftpTarget } = require('../electron/agent/rollback.cjs');
+const { TaskChangeTracker, applyRollback, collapsePaths, resolveSftpTarget, runScript } = require('../electron/agent/rollback.cjs');
 const {
   createLocalDecider,
   createModelDecider,
@@ -1846,6 +1846,34 @@ async function main() {
           collapsed.length === 2 && collapsed.includes('/h/a') && collapsed.includes('/h/c') && resolveSftpTarget('/home/u', '~/x/y') === '/home/u/x/y' && resolveSftpTarget('/home/u', 'rel.txt') === '/home/u/rel.txt',
           JSON.stringify({ collapsed })
         );
+        {
+          const calls = [];
+          const bigScript = 'echo ok\n'.repeat(12000);
+          const uploadAdapter = {
+            writeFile: async (p, content) => {
+              calls.push({ type: 'write', p, content });
+              return { success: true };
+            },
+            exec: async (command) => {
+              calls.push({ type: 'exec', command });
+              return { success: true, exitCode: 0, stdout: '__END__\n', stderr: '' };
+            },
+          };
+          const bigRes = await runScript(uploadAdapter, bigScript, { timeoutMs: 5000 });
+          check(
+            'rollback runner uploads oversized scripts via SFTP instead of a huge exec command',
+            bigRes.success &&
+              calls[0] &&
+              calls[0].type === 'write' &&
+              calls[0].content === bigScript &&
+              calls[0].p.startsWith('/tmp/') &&
+              calls[1] &&
+              calls[1].type === 'exec' &&
+              calls[1].command.includes('bash') &&
+              calls[1].command.length < 400,
+            JSON.stringify({ types: calls.map((c) => c.type), execLen: calls[1] && calls[1].command.length, wrote: calls[0] && Buffer.byteLength(calls[0].content) })
+          );
+        }
       } finally {
         try {
           sleeper.kill('SIGKILL');

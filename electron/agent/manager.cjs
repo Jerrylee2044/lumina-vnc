@@ -82,7 +82,9 @@ class AgentManager {
     const record = this.rollbacks.get(id);
     if (!record) return { ok: false, error: '未找到该任务的回退记录' };
     if (record.status === 'rolled_back') return { ok: false, error: '该任务已经回退过' };
-    if (record.status !== 'ready') return { ok: false, error: '该任务没有可回退的远端改动' };
+    if (record.status !== 'ready' && record.status !== 'rollback_partial') {
+      return { ok: false, error: '该任务没有可回退的远端改动' };
+    }
     const protocol = record.protocol || 'ssh';
     const sshConfig = this._sshConfigFor(record.sessionId, record.connectionId, protocol, this.store);
     if (!sshConfig) return { ok: false, error: '连接缺少 SSH 通道配置，无法执行回退' };
@@ -100,7 +102,7 @@ class AgentManager {
       if (result.success) {
         record.status = 'rolled_back';
         record.rolledBackAt = at;
-      } else {
+      } else if ((result.actions || []).length || (result.failures || []).length) {
         record.status = 'rollback_partial';
       }
       record.updatedAt = at;

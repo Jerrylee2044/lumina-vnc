@@ -2,7 +2,7 @@
 
 本文档面向参与 Lumina 开发与维护的工程师，覆盖环境准备、架构与模块地图、Agent 运行时约定、安全规则、测试体系、打包发布流程和常见调试方法。面向用户的安装与使用说明见根目录 [README.md](../README.md)，版本演进与问题排查记录见 [DEVELOPMENT_LOG.md](DEVELOPMENT_LOG.md)。
 
-> 当前版本：v1.6.3（2026-12-24）。项目开发目录：`/home/jerrylee/Project/Lumina`（Git 仓库）。
+> 当前版本：v1.6.4（2026-12-24）。项目开发目录：`/home/jerrylee/Project/Lumina`（Git 仓库）。
 
 ## 1. 快速开始
 
@@ -273,6 +273,14 @@ npm run dist:win              # 产物：release/Lumina-VNC-Setup-<version>-x64.
 
 ### 7.2 版本发布检查清单
 
+**版本号规则（A.B.C）**：采用三段式版本号，发布时必须按改动性质选择对应位递增：
+
+- **A（主版本）**：新增大功能；
+- **B（次版本）**：在现有功能上增加新特性；
+- **C（修订版本）**：现有功能/特性的 Bug 修复（含行为与稳定性修复）。
+
+同一版本包含多类改动时取最高级别递增，其余位清零。日常修复提交也需按此规则同步 `package.json` 与 `package-lock.json` 的版本号。
+
 1. 更新版本号：`package.json`、`package-lock.json`（顶层与 `packages[""].version`）、`README.md` 徽章与安装包文件名、`src/components/HomeView.tsx` 兜底版本；`electron/agent/mcp-server.cjs` 的 `SERVER_VERSION` 如涉及 MCP 协议变化也需检查。
 2. 更新 `README.md`、`docs/DEVELOPMENT.md`（如架构/测试变化）与 `docs/DEVELOPMENT_LOG.md`（记录本次问题、方案、验证）。
 3. 验证：`npx tsc --noEmit`、`npm run build`、`DISPLAY=:0 npm test` 全绿；构建 deb 后 `install-local.sh` + `e2e-packaged`；构建 exe 并确认 `release/win-unpacked/resources/agent-rdp/bin/agent-rdp.exe` 存在。
@@ -303,6 +311,7 @@ npm run dist:win              # 产物：release/Lumina-VNC-Setup-<version>-x64.
 
 ## 10. 贡献约定
 
+- 版本号遵循 `A.B.C` 规则：A = 新增大功能，B = 现有功能增加新特性，C = 现有功能/特性修复 Bug；每次改动按性质递增对应位。
 - 提交信息使用英文 Conventional Commits 风格（`feat:`, `fix:`, `perf:`, `docs:`, `build:` 等），发布提交带 `release vX.Y.Z`。
 - 每次修复尽量包含：根因分析、实现、自动化测试、文档/日志记录、版本与发布产物。
 - 不提交构建产物、本地日志、测试截图、个人配置与真实凭据。

@@ -1,6 +1,7 @@
 const { _electron: electron } = require('playwright-core');
 const { Server } = require('ssh2');
 const crypto = require('crypto');
+const { execFileSync } = require('child_process');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -66,17 +67,19 @@ function readBody(req) {
                 lineBuffer = '';
                 shellLines.push(line);
                 stream.write(`${line}\r\n`);
-                const tokenMatch = line.match(/__lumina_t_([0-9a-f]+)=/);
+                const tokenMatch = line.match(/__LUMINA_AGENT_START_([0-9a-f]+)__/);
                 if (!tokenMatch) {
                   stream.write('mock-shell$ ');
                   continue;
                 }
                 const token = tokenMatch[1];
-                const cmdMatch = line.match(/LC_ALL=C sh -c '(.*?)'; __lumina_rc=/);
-                const command = cmdMatch ? cmdMatch[1] : '';
+                const payloadMatch = line.match(/printf '%b' ('(?:[^']|'\\'')*')\)/);
+                const command = payloadMatch
+                  ? execFileSync('/bin/sh', ['-c', `printf '%b' ${payloadMatch[1]}`], { encoding: 'utf8' }).replace(/\n+$/, '')
+                  : '';
                 const output = `console-visible-output:${command}`;
                 stream.write(
-                  `\r\n__LUMINA_AGENT_START_${token}__\r\n${output}\r\n__LUMINA_AGENT_END_${token}__:0\r\nmock-shell$ `
+                  `\x1b]777;__LUMINA_AGENT_START_${token}__\x07${output}\r\n\x1b]777;__LUMINA_AGENT_END_${token}__:0\x07mock-shell$ `
                 );
                 continue;
               }
@@ -206,7 +209,10 @@ function readBody(req) {
     const panelText = (await page.locator('.agent-panel').innerText()).replace(/\n+/g, ' | ');
     check(
       'Agent SSH command executes visibly in the interactive console with live output',
-      terminalText.includes('console-visible-output:echo console-visible-marker') && shellLines.some((l) => l.includes("sh -c 'echo console-visible-marker'")),
+      terminalText.includes('echo console-visible-marker') &&
+        terminalText.includes('console-visible-output:echo console-visible-marker') &&
+        !terminalText.includes('__LUMINA_AGENT_START_') &&
+        shellLines.some((l) => l.includes('echo console-visible-marker')),
       JSON.stringify({ terminal: terminalText.replace(/\s+/g, ' ').slice(-160), lines: shellLines.length })
     );
     check(

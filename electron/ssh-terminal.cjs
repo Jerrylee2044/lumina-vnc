@@ -6,6 +6,169 @@ const { StringDecoder } = require('string_decoder');
 const { Client } = require('ssh2');
 const { friendlySshError } = require('./ssh-forward.cjs');
 
+const AGENT_MARKER_OSC = '777';
+const AGENT_TERMINAL_MAX_WRAPPER_BYTES = 3800;
+
+function shellSingleQuote(value) {
+  return `'${String(value).replace(/'/g, `'\\''`)}'`;
+}
+
+function encodePrintfPayload(command) {
+  let out = '';
+  for (const ch of String(command)) {
+    const code = ch.codePointAt(0);
+    if (ch === '\\') out += '\\\\';
+    else if (ch === '\n') out += '\\n';
+    else if (ch === '\r') out += '\\r';
+    else if (ch === '\t') out += '\\t';
+    else if (code < 0x20 || code === 0x7f) out += '\\0' + code.toString(8).padStart(3, '0');
+    else out += ch;
+  }
+  return out;
+}
+
+function buildAgentExecWrapper(command, token) {
+  const rawCommand = String(command || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const startMarker = `__LUMINA_AGENT_START_${token}__`;
+  const endMarker = `__LUMINA_AGENT_END_${token}__`;
+  const startSeq = `\x1b]${AGENT_MARKER_OSC};${startMarker}\x07`;
+  const endSeqPrefix = `\x1b]${AGENT_MARKER_OSC};${endMarker}:`;
+  const payload = shellSingleQuote(encodePrintfPayload(rawCommand));
+  const wrapped =
+    `printf '\\033]${AGENT_MARKER_OSC};${startMarker}\\007'; LC_ALL=C sh -c "$(printf '%b' ${payload})"; __lumina_rc=$?; printf '\\033]${AGENT_MARKER_OSC};${endMarker}:%d\\007' "$__lumina_rc"`;
+  return { rawCommand, wrapped, startSeq, endSeqPrefix, startMarker, endMarker, token };
+}
+
+class ConsoleDisplayFilter {
+  constructor() {
+    this.pending = null;
+    this.hold = '';
+    this.oscHold = '';
+  }
+
+  expectCommand({ echo, clean, startSeq }) {
+    this.pending = { echo, clean, startSeq, phase: 'echo' };
+  }
+
+  _formatClean(clean) {
+    return String(clean).replace(/\r?\n/g, '\r\n') + '\r\n';
+  }
+
+  _stripMarkers(raw) {
+    const head = `\x1b]${AGENT_MARKER_OSC};`;
+    const markerRe = /^\x1b\]777;__LUMINA_AGENT_(?:START|END)_[0-9a-f]+__(?::\d+)?\x07$/;
+    let text = this.oscHold + raw;
+    this.oscHold = '';
+    let out = '';
+    let cursor = 0;
+    while (cursor < text.length) {
+      const esc = text.indexOf('\x1b', cursor);
+      if (esc < 0) {
+        out += text.slice(cursor);
+        break;
+      }
+      out += text.slice(cursor, esc);
+      const tail = text.slice(esc);
+      if (tail.length < head.length) {
+        if (head.startsWith(tail)) {
+          this.oscHold = tail;
+          break;
+        }
+        out += tail;
+        break;
+      }
+      if (!tail.startsWith(head)) {
+        out += '\x1b';
+        cursor = esc + 1;
+        continue;
+      }
+      const bel = tail.indexOf('\x07');
+      if (bel < 0) {
+        this.oscHold = tail;
+        break;
+      }
+      const seq = tail.slice(0, bel + 1);
+      if (!markerRe.test(seq)) out += seq;
+      cursor = esc + seq.length;
+    }
+    return out;
+  }
+
+  _consumePending() {
+    const rest = this.hold;
+    this.hold = '';
+    return rest ? this._stripMarkers(rest) : '';
+  }
+
+  push(rawText) {
+    if (!this.pending) return this._stripMarkers(rawText);
+    this.hold += rawText;
+    let out = '';
+    for (;;) {
+      const p = this.pending;
+      if (!p) break;
+      if (p.phase === 'echo') {
+        const idx = this.hold.indexOf(p.echo);
+        if (idx >= 0) {
+          out += this._stripMarkers(this.hold.slice(0, idx));
+          this.hold = this.hold.slice(idx + p.echo.length);
+          p.phase = 'newline';
+          continue;
+        }
+        const startIdx = this.hold.indexOf(p.startSeq);
+        if (startIdx >= 0) {
+          out += this._stripMarkers(this.hold.slice(0, startIdx));
+          out += this._formatClean(p.clean);
+          this.hold = this.hold.slice(startIdx);
+          this.pending = null;
+          continue;
+        }
+        let keep = 0;
+        const maxKeep = Math.min(this.hold.length, Math.max(p.echo.length, p.startSeq.length));
+        for (let k = maxKeep; k > 0; k -= 1) {
+          const suffix = this.hold.slice(this.hold.length - k);
+          if (p.echo.startsWith(suffix) || p.startSeq.startsWith(suffix)) {
+            keep = k;
+            break;
+          }
+        }
+        const emit = this.hold.slice(0, this.hold.length - keep);
+        this.hold = this.hold.slice(this.hold.length - keep);
+        out += this._stripMarkers(emit);
+        return out;
+      }
+      // phase === 'newline'
+      if (this.hold.startsWith('\r\n')) {
+        this.hold = this.hold.slice(2);
+      } else if (this.hold.startsWith('\n')) {
+        this.hold = this.hold.slice(1);
+      } else if (this.hold === '' || this.hold === '\r') {
+        return out;
+      }
+      out += this._formatClean(p.clean);
+      this.pending = null;
+    }
+    return out + this._consumePending();
+  }
+
+  flush() {
+    let out = '';
+    if (this.pending && this.hold) {
+      out += this._stripMarkers(this.hold);
+      this.hold = '';
+    }
+    if (this.pending) {
+      out += this._formatClean(this.pending.clean);
+      this.pending = null;
+    }
+    if (this.oscHold) {
+      out += this.oscHold;
+      this.oscHold = '';
+    }
+    return out;
+  }
+}
+
 function expandHome(filePath) {
   const value = String(filePath || '').trim();
   if (!value) return '';
@@ -306,6 +469,7 @@ class SshTerminalManager {
       dataListeners: new Set(),
       execCancelers: new Set(),
       agentChain: Promise.resolve(),
+      displayFilter: new ConsoleDisplayFilter(),
       info: {
         host,
         port,
@@ -360,8 +524,11 @@ class SshTerminalManager {
       if (session.closed) return;
       const text = decoder.write(chunk);
       if (text) {
-        session.recentOutput = (session.recentOutput + text).slice(-16000);
-        this.emit('sshterm:data', { termId: id, data: text });
+        const visible = session.displayFilter ? session.displayFilter.push(text) : text;
+        if (visible) {
+          session.recentOutput = (session.recentOutput + visible).slice(-16000);
+          this.emit('sshterm:data', { termId: id, data: visible });
+        }
         for (const listener of [...session.dataListeners]) {
           try {
             listener(text);
@@ -481,16 +648,20 @@ class SshTerminalManager {
       }
       const started = Date.now();
       const token = crypto.randomBytes(4).toString('hex');
-      const varName = `__lumina_t_${token}`;
-      const startMarker = `__LUMINA_AGENT_START_${token}__`;
-      const endMarker = `__LUMINA_AGENT_END_${token}__`;
-      const rawCommand = String(command || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-      const quoted = `'${rawCommand.replace(/'/g, `'\\''`)}'`;
-      const wrapped = `${varName}=${token}; printf '\\n__LUMINA_AGENT_START_%s__\\n' "$${varName}"; LC_ALL=C sh -c ${quoted}; __lumina_rc=$?; printf '\\n__LUMINA_AGENT_END_%s__:%d\\n' "$${varName}" "$__lumina_rc"` + '\n';
+      const { rawCommand, wrapped, startSeq, endSeqPrefix } = buildAgentExecWrapper(command, token);
       let buffer = '';
       let settled = false;
       let timer = null;
       let onAbort = null;
+      const flushDisplay = () => {
+        const filter = session.displayFilter;
+        if (!filter) return;
+        const visible = filter.flush();
+        if (visible) {
+          session.recentOutput = (session.recentOutput + visible).slice(-16000);
+          this.emit('sshterm:data', { termId: session.id, data: visible });
+        }
+      };
       const cleanup = () => {
         if (timer) clearTimeout(timer);
         if (signal && onAbort) signal.removeEventListener('abort', onAbort);
@@ -501,6 +672,7 @@ class SshTerminalManager {
         if (settled) return;
         settled = true;
         cleanup();
+        flushDisplay();
         resolve({ ...result, executedIn: 'terminal', durationMs: Date.now() - started });
       };
       const interrupt = () => {
@@ -519,18 +691,15 @@ class SshTerminalManager {
           cancel('控制台输出过大，已中止本次命令');
           return;
         }
-        const startIdx = buffer.indexOf(startMarker);
+        const startIdx = buffer.indexOf(startSeq);
         if (startIdx < 0) return;
-        const startLineEnd = buffer.indexOf('\n', startIdx);
-        if (startLineEnd < 0) return;
-        const contentStart = startLineEnd + 1;
-        const endIdx = buffer.indexOf(endMarker, contentStart);
+        const contentStart = startIdx + startSeq.length;
+        const endIdx = buffer.indexOf(endSeqPrefix, contentStart);
         if (endIdx < 0) return;
-        const endLineEnd = buffer.indexOf('\n', endIdx);
-        if (endLineEnd < 0) return;
-        const endLine = buffer.slice(endIdx, endLineEnd);
-        const codeMatch = endLine.match(new RegExp(`${endMarker}:(\\d+)`));
-        const exitCode = codeMatch ? Number(codeMatch[1]) : null;
+        const belIdx = buffer.indexOf('\x07', endIdx + endSeqPrefix.length);
+        if (belIdx < 0) return;
+        const codeText = buffer.slice(endIdx + endSeqPrefix.length, belIdx);
+        const exitCode = /^\d+$/.test(codeText) ? Number(codeText) : null;
         let stdout = buffer.slice(contentStart, endIdx);
         stdout = stdout.replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\n+$/, '');
         finish({
@@ -554,8 +723,11 @@ class SshTerminalManager {
       }
       session.dataListeners.add(onData);
       session.execCancelers.add(cancel);
+      if (session.displayFilter) {
+        session.displayFilter.expectCommand({ echo: wrapped, clean: rawCommand, startSeq });
+      }
       try {
-        session.stream.write(wrapped);
+        session.stream.write(`${wrapped}\n`);
       } catch (err) {
         finish({ success: false, exitCode: null, stdout: '', stderr: '', error: err && err.message ? err.message : '无法写入 SSH 终端' });
       }
@@ -608,4 +780,4 @@ class SshTerminalManager {
   }
 }
 
-module.exports = { SshTerminalManager, fingerprintOf, parseKeyAlgorithm };
+module.exports = { SshTerminalManager, buildAgentExecWrapper, AGENT_TERMINAL_MAX_WRAPPER_BYTES, ConsoleDisplayFilter, fingerprintOf, parseKeyAlgorithm };

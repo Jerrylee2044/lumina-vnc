@@ -2098,6 +2098,7 @@ export function SessionWorkspace({
         success: true,
         ...frame,
         capturedAt: Date.now(),
+        sessionActive: Boolean(latestRef.current.active),
         ...(state.changed != null ? { changed: state.changed, diffScore: state.diff } : {}),
       };
     }

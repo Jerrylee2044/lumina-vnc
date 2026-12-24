@@ -1673,9 +1673,10 @@ class AgentRuntime {
                   const afterHash = typeof verifyShot.image === 'string' && verifyShot.image.startsWith('data:')
                     ? crypto.createHash('sha256').update(verifyShot.image).digest('hex')
                     : '';
-                  const rendererChanged = typeof verifyShot.changed === 'boolean' ? verifyShot.changed : null;
+                  const backgroundSession = verifyShot.sessionActive === false;
+                  const rendererChanged = typeof verifyShot.changed === 'boolean' && !backgroundSession ? verifyShot.changed : null;
                   let changed = rendererChanged;
-                  if (changed == null && beforeFrameHash && afterHash) changed = beforeFrameHash !== afterHash;
+                  if (changed == null && beforeFrameHash && afterHash && !backgroundSession) changed = beforeFrameHash !== afterHash;
                   if (afterHash) lastFrameHash = afterHash;
                   let ringEntry = null;
                   if (typeof verifyShot.image === 'string' && verifyShot.image.startsWith('data:')) {
@@ -1741,6 +1742,7 @@ class AgentRuntime {
                   if (this.vision && typeof verifyShot.image === 'string' && verifyShot.image.startsWith('data:')) {
                     verifyImage = verifyShot.image;
                   }
+                  if (backgroundSession) consecutiveNoChange = 0;
                   if (consecutiveNoChange >= 4) {
                     throw new AgentStopError('连续 4 次操作后画面未检测到变化，已停止任务；请重新观察界面或调整策略', 'no_progress');
                   }

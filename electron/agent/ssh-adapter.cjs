@@ -25,8 +25,8 @@ function normalizeRemote(input, cwd = '/') {
   return value || '/';
 }
 
-function buildStatusCommand() {
-  const script = [
+function buildStatusScript() {
+  return [
     'echo HOSTNAME=$(hostname 2>/dev/null)',
     'echo OS="$( (grep -E \'^PRETTY_NAME=\' /etc/os-release 2>/dev/null | head -1 | cut -d= -f2-) 2>/dev/null)"',
     'echo KERNEL=$(uname -r 2>/dev/null)',
@@ -36,7 +36,10 @@ function buildStatusCommand() {
     'echo DISK=$(df -Pk / 2>/dev/null | awk \'NR==2{printf "%s %s", $2, $3}\')',
     'echo NPROC=$(nproc 2>/dev/null)',
   ].join('; ');
-  return `LC_ALL=C sh -c '${script.replace(/'/g, "'\\''")}'`;
+}
+
+function buildStatusCommand() {
+  return `LC_ALL=C sh -c '${buildStatusScript().replace(/'/g, "'\\''")}'`;
 }
 
 function parseProcessOutput(stdout) {
@@ -59,9 +62,13 @@ function parseProcessOutput(stdout) {
   return processes;
 }
 
-function buildProcessListCommand(limit = 30) {
+function buildProcessListScript(limit = 30) {
   const n = Math.min(100, Math.max(1, Number.parseInt(limit, 10) || 30));
-  return `LC_ALL=C ps -eo pid,ppid,user,%cpu,%mem,stat,comm,args --sort=-%cpu 2>/dev/null | head -n ${n + 1}`;
+  return `ps -eo pid,ppid,user,%cpu,%mem,stat,comm,args --sort=-%cpu 2>/dev/null | head -n ${n + 1}`;
+}
+
+function buildProcessListCommand(limit = 30) {
+  return `LC_ALL=C ${buildProcessListScript(limit)}`;
 }
 
 function parseStatusOutput(text) {
@@ -349,4 +356,4 @@ class SshAgentAdapter {
   }
 }
 
-module.exports = { SshAgentAdapter, parseStatusOutput, parseProcessOutput, buildStatusCommand, buildProcessListCommand, normalizeRemote, MAX_OUTPUT_BYTES };
+module.exports = { SshAgentAdapter, parseStatusOutput, parseProcessOutput, buildStatusScript, buildStatusCommand, buildProcessListScript, buildProcessListCommand, normalizeRemote, MAX_OUTPUT_BYTES };
