@@ -7,7 +7,7 @@
 ![Electron](https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white)
 ![noVNC](https://img.shields.io/badge/noVNC-1.7-6c63ff.svg)
-![Version](https://img.shields.io/badge/version-1.6.4-8b7bff.svg)
+![Version](https://img.shields.io/badge/version-1.6.5-8b7bff.svg)
 
 Lumina VNC 是一款基于 **Electron + React + noVNC + Guacamole/FreeRDP + IronRDP + xterm.js** 的现代远程连接客户端，支持 VNC、RDP（Windows 远程桌面）、SSH（交互式终端）与 SFTP，并内置 **远程会话 Agent** 自动化能力。它把命令行工具的强大能力装进一个精致、顺手的桌面应用：多标签会话、X509Plain/TLS、SSH 终端、跳板机、主机指纹校验、一键初始化远程桌面、远程资源监控、SFTP、灵活缩放与画质控制、剪贴板同步、全分辨率截图、WebM / asciicast 会话录制、命令面板、主题系统，以及可观察、可计划、可确认、可审计的远程任务自动化。
 
@@ -218,8 +218,8 @@ npm run dist:dir          # 生成 release/linux-unpacked
 ### 构建 Debian 安装包
 
 ```bash
-npm run dist:deb          # 生成 release/Lumina-VNC-1.6.4-amd64.deb
-sudo dpkg -i release/Lumina-VNC-1.6.4-amd64.deb
+npm run dist:deb          # 生成 release/Lumina-VNC-1.6.5-amd64.deb
+sudo dpkg -i release/Lumina-VNC-1.6.5-amd64.deb
 ```
 
 Debian/Ubuntu 系也可直接从 GitHub Releases 下载 `.deb` 安装包。
@@ -236,14 +236,14 @@ Debian/Ubuntu 系也可直接从 GitHub Releases 下载 `.deb` 安装包。
 ./scripts/uninstall-local.sh
 ```
 
-> 打包便携版 AppImage：`npm run dist`，产物位于 `release/Lumina-VNC-1.6.4-x86_64.AppImage`；Debian 安装包使用 `npm run dist:deb`（需要网络下载 electron-builder 的打包工具）。
+> 打包便携版 AppImage：`npm run dist`，产物位于 `release/Lumina-VNC-1.6.5-x86_64.AppImage`；Debian 安装包使用 `npm run dist:deb`（需要网络下载 electron-builder 的打包工具）。
 
 ### 构建 Windows 安装包
 
 在 Linux 上可直接交叉构建 Windows x64 NSIS 安装器：
 
 ```bash
-npm run dist:win          # 生成 release/Lumina-VNC-Setup-1.6.4-x64.exe
+npm run dist:win          # 生成 release/Lumina-VNC-Setup-1.6.5-x64.exe
 ```
 
 安装器支持自选安装目录、桌面快捷方式与开始菜单快捷方式，未配置代码签名证书时 Windows 可能显示 SmartScreen 提示。
@@ -448,11 +448,11 @@ Lumina 在会话工作区中内置了 **会话 Agent**，通过顶部工具栏�
   - 仍保留 `gui_screenshot / gui_click / gui_move / gui_scroll / gui_type / gui_key / gui_chord / gui_clipboard_get / gui_clipboard_set` 作为通用视觉与键鼠通道；脚本化引导仅在连接时临时注入，不在远程留下常驻代理。
 - **批量 GUI 命令（`gui_commands`）**：模型可一次输出多行逐行命令（`click` / `double` / `move` / `scroll` / `type "..."` / `press ctrl+l` / `inspect` / `screenshot` / `wait`），运行时逐行展开为顺序工具调用并分别做安全策略与确认，坐标仍按最近截图映射；批次中任一行失败或被拦截会跳过后续行，批次完成后统一截图验证（若以 `wait` 结尾则在等待后验证），减少多轮工具往返与 Token 消耗。模型客户端支持 OpenAI 兼容的 SSE 流式响应：当模型以流式返回 `gui_commands` 的 `commands` 参数时，运行时增量解析 JSON 字符串并按行立即执行（上一行执行时模型仍在写下一行），流结束后再统一完成授权/验证；不支持 SSE 的端点自动回退为整批解析。
 - **本地 MCP 服务（可选）**：**设置 → 会话 Agent → 启用本地 MCP 服务** 后在 `127.0.0.1:8766` 提供 Streamable HTTP MCP（实际端口与 Bearer 令牌写入数据目录 `mcp.json`，权限 0600，端口冲突时自动顺延）；已连接的会话会向主进程注册，外部 Agent 可调用 `lumina_sessions`、`lumina_run_task`、`lumina_task_status`、`lumina_observe`、`lumina_stop`，任务仍走同一套 Agent 运行时、权限策略、确认流程与审计日志，`lumina_observe` 只返回最新截图与元数据、不发送输入。
-- **帧差门控与变更等待**：渲染层截图附带 96×60 灰度缩略图，主进程 `FrameRing` 计算帧差（阈值 1.5、2 秒心跳）并保留最近 8 帧；动作后验证会带 `wait_change_ms=900` 在同一画面上等待实际变化，返回 `changed / diffScore / frameSeq`，避免固定延迟后截图造成的误判或空等。
+- **帧差门控与变更等待**：渲染层截图附带 96×60 灰度缩略图，主进程 `FrameRing` 计算帧差（均值阈值 1.5 或明显变化像素占比 ≥0.2%、2 秒心跳）并保留最近 8 帧；动作后验证会带 `wait_change_ms=2000` 在同一画面上等待实际变化，返回 `changed / diffScore / diffRatio / frameSeq`，避免固定延迟后截图造成的误判或空等。
 - **快决策模型（可选）**：**设置 → 会话 Agent → 启用快决策模型** 后，动作前对中风险操作做一次简短风险评估（超过阈值自动升级为需确认），动作后结合新截图判断 `step_done` 并记录 `semanticDone`；复用当前模型端点，使用小输出预算，失败时仅告警并回退现有策略。
 - **VNC**：复用 noVNC 帧缓冲与输入通道，提供截图、鼠标/键盘/滚轮、剪贴板与快捷键；配置了 SSH 隧道/监控时，文件与命令操作走 SFTP/SSH。
 - **打开远程桌面目录**：`open_remote_directory` 针对 VNC/RDP/SSH 会话（需配置 SSH 通道）的“打开目录/打开所在位置”需求，自动读取远程桌面会话进程的 `DISPLAY / WAYLAND_DISPLAY / DBUS_SESSION_BUS_ADDRESS / XAUTHORITY / XDG_RUNTIME_DIR`，校验 X11 socket 后调用文件管理器（nemo / nautilus / thunar / pcmanfm / dolphin 等）或 `xdg-open` 打开目标目录（传入文件时打开其所在目录）；无需模型手工探测 X11、窗口管理器或逐个尝试 display，低风险动作在「必要时询问 / 完全自动」下自动执行，在「始终询问」下需确认。
-- **坐标与验证**：模型使用最近一次截图的图像像素坐标，运行时按 `imageWidth/imageHeight → remoteWidth/remoteHeight` 换算为远程分辨率，渲染层再按当前缩放与画布矩形映射；执行坐标动作前必须先截图。所有 GUI 动作后自动重新截图验证，优先使用帧差门控的 `changed` 结果，否则回退前后截图哈希比对输出 `changed=true/false`；连续 4 次敏感操作画面未变化会触发无进展保护并停止任务，避免无效循环。
+- **坐标与验证**：模型使用最近一次截图的图像像素坐标，运行时按 `imageWidth/imageHeight → remoteWidth/remoteHeight` 换算为远程分辨率，渲染层再按当前缩放与画布矩形映射；执行坐标动作前必须先截图。所有 GUI 动作后自动重新截图验证，优先使用帧差门控的 `changed` 结果，否则回退前后截图哈希比对输出 `changed=true/false`；连续 6 次敏感操作画面未变化会触发无进展保护并停止任务，避免无效循环。
 - **任务回退**：SSH 会话中，任务首次执行会改变远端状态的工具（非只读 `ssh_exec`、`sftp_write`、`sftp_upload`）前，自动在远端 `~/.lumina/agent-tasks/<taskId>` 建立变更基线、备份关键配置文件（`.bashrc`/`.profile`/`.npmrc`/`.gitconfig` 等）并备份将被覆盖的 SFTP 文件；任务结束、超时或取消后计算新增/修改/删除文件清单并记录输出中带 `PID=` 标签的后台进程。Agent 面板「任务回退」卡片可预览将停止的进程、将恢复的文件和将删除的新增路径，确认后通过 SSH 执行回退脚本并清理快照目录；`~/.cache`、`~/.npm`、回收站等易变缓存不纳入自动回退，无备份的修改/删除只列出供人工确认，并在审计日志记录 `task_changes`。
 - **计划与清单工具**：`todo_write` 在本地维护任务清单（不修改远程状态）；`exit_plan_mode` 提交计划并触发计划审批弹窗（支持拒绝时附带修改意见）。
 - **可见的控制台操作**：SSH 会话中 Agent 直接在终端控制台输入命令并显示输出，步骤面板标注“控制台”；GUI 会话直接向远程桌面发送键鼠并通过截图验证。
@@ -601,7 +601,7 @@ npm run mock-vnc -- --port 5901 --auth vnc --fail-first
 ## 开发文档与过程记录
 
 - [开发文档（docs/DEVELOPMENT.md）](docs/DEVELOPMENT.md)：环境准备、仓库结构与模块地图、架构与数据流、IPC/存储约定、Agent 开发指南、测试体系、打包发布流程、安全基线与贡献约定。
-- [开发过程记录（docs/DEVELOPMENT_LOG.md）](docs/DEVELOPMENT_LOG.md)：v1.0.x → v1.6.4 的版本里程碑、关键需求、问题根因、实现方案与验证结果，以及工程经验记录。
+- [开发过程记录（docs/DEVELOPMENT_LOG.md）](docs/DEVELOPMENT_LOG.md)：v1.0.x → v1.6.5 的版本里程碑、关键需求、问题根因、实现方案与验证结果，以及工程经验记录。
 
 ## 项目结构
 

@@ -31,6 +31,8 @@ export interface CapturedFrame {
 export const THUMB_WIDTH = 96;
 export const THUMB_HEIGHT = 60;
 export const CHANGE_THRESHOLD = 1.5;
+export const CHANGE_PIXEL_DELTA = 10;
+export const CHANGE_PIXEL_RATIO = 0.002;
 
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = '';
@@ -68,7 +70,7 @@ export function frameThumbnail(source: HTMLCanvasElement): string | null {
   return bytesToBase64(gray);
 }
 
-export function thumbnailDiffScore(a: string | null, b: string | null): number | null {
+export function thumbnailDiffStats(a: string | null, b: string | null): { mean: number; ratio: number } | null {
   if (!a || !b) return null;
   const left = base64ToBytes(a);
   const right = base64ToBytes(b);
@@ -76,8 +78,28 @@ export function thumbnailDiffScore(a: string | null, b: string | null): number |
   const n = Math.min(left.length, right.length);
   if (!n) return null;
   let sum = 0;
-  for (let i = 0; i < n; i += 1) sum += Math.abs(left[i] - right[i]);
-  return sum / n;
+  let changedPixels = 0;
+  for (let i = 0; i < n; i += 1) {
+    const delta = Math.abs(left[i] - right[i]);
+    sum += delta;
+    if (delta >= CHANGE_PIXEL_DELTA) changedPixels += 1;
+  }
+  return { mean: sum / n, ratio: changedPixels / n };
+}
+
+export function thumbnailDiffScore(a: string | null, b: string | null): number | null {
+  const stats = thumbnailDiffStats(a, b);
+  return stats ? stats.mean : null;
+}
+
+export function thumbnailChanged(a: string | null, b: string | null): { changed: boolean | null; mean: number | null; ratio: number | null } {
+  const stats = thumbnailDiffStats(a, b);
+  if (!stats) return { changed: null, mean: null, ratio: null };
+  return {
+    changed: stats.mean >= CHANGE_THRESHOLD || stats.ratio >= CHANGE_PIXEL_RATIO,
+    mean: stats.mean,
+    ratio: stats.ratio,
+  };
 }
 
 export interface DecodedKey {

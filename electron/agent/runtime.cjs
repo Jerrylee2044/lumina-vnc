@@ -1650,7 +1650,7 @@ class AgentRuntime {
                     Promise.resolve().then(() =>
                       this.tools.execute(
                         'gui_screenshot',
-                        { fresh: true, _verification: true, wait_change_ms: 900 },
+                        { fresh: true, _verification: true, wait_change_ms: 2000 },
                         { signal, step: stepCount }
                       )
                     ),
@@ -1743,8 +1743,8 @@ class AgentRuntime {
                     verifyImage = verifyShot.image;
                   }
                   if (backgroundSession) consecutiveNoChange = 0;
-                  if (consecutiveNoChange >= 4) {
-                    throw new AgentStopError('连续 4 次操作后画面未检测到变化，已停止任务；请重新观察界面或调整策略', 'no_progress');
+                  if (consecutiveNoChange >= 6) {
+                    throw new AgentStopError('连续 6 次操作后画面未检测到变化，已停止任务；请重新观察界面或调整策略', 'no_progress');
                   }
                 } else {
                   result.verification = { observed: false, type: 'screenshot', error: (verifyShot && verifyShot.error) || '无法在动作后观察画面' };

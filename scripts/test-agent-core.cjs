@@ -1210,6 +1210,8 @@ async function main() {
           { toolCalls: [{ name: 'gui_click', args: { x: 20, y: 20 } }] },
           { toolCalls: [{ name: 'gui_click', args: { x: 30, y: 30 } }] },
           { toolCalls: [{ name: 'gui_click', args: { x: 40, y: 40 } }] },
+          { toolCalls: [{ name: 'gui_click', args: { x: 50, y: 50 } }] },
+          { toolCalls: [{ name: 'gui_click', args: { x: 60, y: 60 } }] },
           { content: '不应到达', toolCalls: [] },
         ],
         handlers: { gui_click: () => ({ success: true }) },
@@ -1219,7 +1221,7 @@ async function main() {
       const resStagnant = await stagnant.runtime.run('点击多次无变化');
       check(
         'consecutive GUI actions without visual change trigger no-progress stop',
-        resStagnant.status === 'error' && resStagnant.error.includes('未检测到变化') && stagnant.calls.filter((c) => c.name === 'gui_click').length === 4,
+        resStagnant.status === 'error' && resStagnant.error.includes('未检测到变化') && stagnant.calls.filter((c) => c.name === 'gui_click').length === 6,
         JSON.stringify({ status: resStagnant.status, error: resStagnant.error, clicks: stagnant.calls.filter((c) => c.name === 'gui_click').length })
       );
     }
@@ -1281,6 +1283,17 @@ async function main() {
         'frame ring tracks change scores and keeps bounded recent frames',
         first.changed === true && same.changed === false && same.diffScore === 0 && changed.changed === true && changed.diffScore >= 1.5 && ring.newest().seq === 3 && ring.changedAfter(1200).seq === 3 && ring.latest(10).length === 3,
         JSON.stringify({ first: first.changed, same: same.diffScore, changed: changed.diffScore, seq: ring.newest().seq })
+      );
+      const smallA = Buffer.alloc(96 * 60, 40);
+      const smallB = Buffer.from(smallA);
+      for (let i = 0; i < 24; i += 1) smallB[i] = 120;
+      const smallRing = new FrameRing({ size: 3, threshold: 1.5, heartbeatMs: 60000 });
+      smallRing.push({ thumb: smallA.toString('base64'), capturedAt: 1000 }, 1000);
+      const localized = smallRing.push({ thumb: smallB.toString('base64'), capturedAt: 1200 }, 1200);
+      check(
+        'frame ring detects small localized UI changes such as address bar text',
+        localized.changed === true && localized.diffScore < 1.5 && localized.diffRatio >= 0.002,
+        JSON.stringify({ changed: localized.changed, mean: localized.diffScore, ratio: localized.diffRatio })
       );
     }
 
@@ -1366,7 +1379,7 @@ async function main() {
           keyStep.verification &&
           keyStep.verification.semanticDone === 0.92 &&
           verifyCall &&
-          verifyCall.args.wait_change_ms === 900 &&
+          verifyCall.args.wait_change_ms === 2000 &&
           deciderCalls.some((c) => c.questions.some((q) => q.name === 'step_done') && Array.isArray(c.ctx.images) && c.ctx.images.length === 1),
         JSON.stringify({ confirm: confirmPayload && confirmPayload.tool, semantic: keyStep && keyStep.verification && keyStep.verification.semanticDone, calls: deciderCalls.length })
       );

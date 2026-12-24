@@ -55,13 +55,12 @@ import {
 import { SPECIAL_KEY_ACTIONS, VNC_KEYS, sendChord } from '../lib/vncKeys';
 import { createAgentRdpController, type AgentRdpController } from '../lib/agentRdp';
 import {
-  CHANGE_THRESHOLD,
   buildChord,
   captureCanvasFrame,
   dispatchRemoteClick,
   dispatchRemoteMouseMove,
   dispatchRemoteWheel,
-  thumbnailDiffScore,
+  thumbnailChanged,
   typeTextAsKeys,
 } from '../lib/agentUi';
 import { AgentPanel } from './AgentPanel';
@@ -2079,9 +2078,9 @@ export function SessionWorkspace({
       const waitMs = Math.max(0, Math.min(5000, Math.round(Number(a.wait_change_ms) || 0)));
       const prevThumb = agentThumbRef.current;
       const compareThumb = (candidate: typeof frame) => {
-        if (!candidate || !candidate.thumb || !prevThumb) return { changed: null as boolean | null, diff: null as number | null };
-        const diff = thumbnailDiffScore(prevThumb, candidate.thumb);
-        return { changed: diff == null ? null : diff >= CHANGE_THRESHOLD, diff };
+        if (!candidate || !candidate.thumb || !prevThumb) return { changed: null as boolean | null, diff: null as number | null, diffRatio: null as number | null };
+        const result = thumbnailChanged(prevThumb, candidate.thumb);
+        return { changed: result.changed, diff: result.mean, diffRatio: result.ratio };
       };
       let state = compareThumb(frame);
       const deadline = Date.now() + waitMs;
@@ -2099,7 +2098,7 @@ export function SessionWorkspace({
         ...frame,
         capturedAt: Date.now(),
         sessionActive: Boolean(latestRef.current.active),
-        ...(state.changed != null ? { changed: state.changed, diffScore: state.diff } : {}),
+        ...(state.changed != null ? { changed: state.changed, diffScore: state.diff, diffRatio: state.diffRatio } : {}),
       };
     }
 

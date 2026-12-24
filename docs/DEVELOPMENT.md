@@ -2,7 +2,7 @@
 
 本文档面向参与 Lumina 开发与维护的工程师，覆盖环境准备、架构与模块地图、Agent 运行时约定、安全规则、测试体系、打包发布流程和常见调试方法。面向用户的安装与使用说明见根目录 [README.md](../README.md)，版本演进与问题排查记录见 [DEVELOPMENT_LOG.md](DEVELOPMENT_LOG.md)。
 
-> 当前版本：v1.6.4（2026-12-24）。项目开发目录：`/home/jerrylee/Project/Lumina`（Git 仓库）。
+> 当前版本：v1.6.5（2026-12-24）。项目开发目录：`/home/jerrylee/Project/Lumina`（Git 仓库）。
 
 ## 1. 快速开始
 
@@ -193,7 +193,7 @@ User → AgentPanel → window.lumina.agent.start (IPC)
 
 - **消息顺序**：assistant 的 `tool_calls` 之后必须先连续追加所有 `tool` 结果，再追加截图等 `user` 视觉消息，否则 OpenAI 兼容接口可能返回 400。
 - **坐标**：模型使用最近截图的图像像素坐标；`runtime` 用 `screenshotToRemote` 转远程分辨率，渲染层再按画布矩形映射。任何坐标动作前必须有最近完整截图；`gui_inspect` 局部放大不改变映射。
-- **自动验证**：`ACT_TOOL_RE` 动作后默认重新观察；GUI 动作优先通过 `FrameRing` 帧差与 `wait_change_ms` 判断 `changed`；连续 4 次无变化触发无进展停止。`ssh_exec` 以退出码与结果验证。
+- **自动验证**：`ACT_TOOL_RE` 动作后默认重新观察；GUI 动作优先通过 `FrameRing` 帧差（均值或明显变化像素占比）与 `wait_change_ms` 判断 `changed`；连续 6 次无变化触发无进展停止。`ssh_exec` 以退出码与结果验证。
 - **上下文压缩**：超过阈值（默认约 32k 字符，至少 3 步）调用模型生成交接摘要，保留用户任务与最近消息，维持 tool 配对；失败回退确定性裁剪（`compactMessages`，最多保留最近 2 张截图、工具输出截断、总上限约 48k 字符）。
 - **Plan 模式**：只允许白名单只读工具/只读命令；`exit_plan_mode` 弹出计划审阅确认，批准后退出计划模式，拒绝可带反馈；计划审批与普通动作确认都使用 `createConfirmBinding` 哈希绑定，确认后内容变化必须拒绝执行。
 - **流式与批量**：`createModelClient` 支持 SSE 流式，`gui_commands` 的 `commands` 参数可流式增量解析并逐行执行；执行中的每行仍走策略与确认。批量任一失败/拦截跳过后续行，批次结束统一验证。
