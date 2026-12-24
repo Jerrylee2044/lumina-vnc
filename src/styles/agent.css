@@ -833,7 +833,8 @@
 .agent-composer-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
   padding: 4px 8px 8px 11px;
 }
 
@@ -846,6 +847,11 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-shrink: 0;
+}
+
+.agent-composer-bar .agent-plan-toggle {
+  flex-shrink: 0;
 }
 
 .agent-composer-actions .btn {

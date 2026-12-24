@@ -874,9 +874,6 @@ export function AgentPanel({
             >
               <ListChecks size={12} /> 计划模式
             </button>
-            <span className="agent-budget-note">
-              {settings.agentMaxSteps} 步 · {Math.round(settings.agentTimeoutSec / 60)} 分钟预算
-            </span>
             <div className="agent-composer-actions">
               {!running && lastTask && (
                 <button

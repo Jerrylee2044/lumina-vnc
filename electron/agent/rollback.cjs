@@ -466,8 +466,9 @@ class TaskChangeTracker {
     this.finalized = true;
     if (!this.initialized) return null;
     let changed = { home: this.home, newPaths: [], modifiedPaths: [], deletedPaths: [], changedBackups: [] };
+    let adapter = null;
     try {
-      const adapter = await this._adapter();
+      adapter = await this._adapter();
       if (adapter && this.stateDir) {
         const res = await runScript(adapter, buildFinalizeScript(this.taskId), { timeoutMs: Math.max(this.timeoutMs, 30000) });
         if (res && res.success) {

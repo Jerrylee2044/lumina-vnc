@@ -2,7 +2,7 @@
 
 本文档按时间顺序记录 Lumina 从初始版本到当前版本的关键需求、技术决策、问题根因、实现方案与验证结果，作为开发文档（[DEVELOPMENT.md](DEVELOPMENT.md)）的补充。记录以 Git 提交与发布 tag 为依据，日期为开发日期（Asia/Shanghai）。
 
-> 记录时间范围：2026-12-19 ～ 2026-12-24。当前版本 v1.8.0。
+> 记录时间范围：2026-12-19 ～ 2026-12-24。当前版本 v1.8.1。
 
 ## 版本里程碑总览
 
@@ -161,6 +161,11 @@
 - 新增 IPC `agent:extract-plan`（main/preload/types），Agent 面板上传按钮支持 `.docx/.doc`，Word 方案解析后与文本方案走同一套变更方案确认流程。
 - 生成 Linux Mint 22.3 演示方案 Word 版：`~/Desktop/lumina-change-plan-demo.docx`。
 - `test-agent-core` 增至 106 项（含内存构造 docx 的解析回归）。
+
+### v1.8.1 Agent 底栏按钮遮挡修复
+
+- 移除 Agent 输入框底部“2000 步 · 15 分钟预算”文字，底栏改为可换行布局，修复窄面板下「更换方案 / 计划模式 / 重试 / 开始」按钮被遮挡的问题。
+- 修复 `rollback.cjs` 中 `finalize()` 的 `adapter` 变量作用域错误（空变更任务时触发 `adapter is not defined`，导致“任务变更记录生成失败”日志）；补充无变更任务回归测试，`test-agent-core` 增至 107 项。
 
 ### 测试与验证演进
 

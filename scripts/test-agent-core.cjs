@@ -1955,6 +1955,21 @@ async function main() {
           JSON.stringify({ collapsed })
         );
         {
+          const emptyTracker = new TaskChangeTracker({
+            taskId: 'task-empty-finalize',
+            sessionId: 'sess-test',
+            connectionId: 'conn-test',
+            sshProvider: async () => adapter,
+          });
+          await emptyTracker.beforeTool('ssh_exec', { command: 'true' }, { risk: 'medium' });
+          const emptyRecord = await emptyTracker.finalize();
+          check(
+            'finalize with no remote home changes cleans up without adapter scope errors',
+            emptyRecord && emptyRecord.status === 'empty' && !(emptyRecord.errors || []).some((e) => String(e).includes('adapter is not defined')),
+            JSON.stringify({ status: emptyRecord && emptyRecord.status, errors: emptyRecord && emptyRecord.errors })
+          );
+        }
+        {
           const calls = [];
           const bigScript = 'echo ok\n'.repeat(12000);
           const uploadAdapter = {
