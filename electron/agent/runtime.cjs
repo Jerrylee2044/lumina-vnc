@@ -1878,8 +1878,9 @@ PLAN>>>
             !ok &&
             typeof safeResult.exitCode === 'number' &&
             !safeResult.timedOut;
+          const planModeBlocked = !ok && Boolean(safeResult.planMode);
           if (ok) consecutiveFailures = 0;
-          else if (!softCommandFailure) consecutiveFailures += 1;
+          else if (!softCommandFailure && !planModeBlocked) consecutiveFailures += 1;
           this._emit({
             type: 'step',
             step: stepCount,

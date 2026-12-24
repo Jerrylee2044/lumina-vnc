@@ -200,6 +200,21 @@ function isReadOnlyCommand(command) {
     const binRaw = tokens[idx] || '';
     const bin = binRaw.split('/').pop().toLowerCase();
     if (!bin) return false;
+    if (bin === 'command') {
+      const flag = tokens[idx + 1] || '';
+      if ((flag === '-v' || flag === '-V') && tokens.length === idx + 3) continue;
+      return false;
+    }
+    if (bin === 'curl') {
+      const rest = tokens.slice(idx + 1);
+      if (rest.length && rest.every((t) => ['--version', '-V', '--help', '-h'].includes(t.toLowerCase()))) continue;
+      return false;
+    }
+    if (bin === 'python3' || bin === 'python') {
+      const rest = tokens.slice(idx + 1);
+      if (rest.length === 1 && ['--version', '-V'].includes(rest[0].toLowerCase())) continue;
+      return false;
+    }
     if (!READ_ONLY_COMMANDS.has(bin)) return false;
     if (bin === 'find' && /\s-(delete|exec|execdir|ok)\b/i.test(segment)) return false;
     if (bin === 'env' || bin === 'printenv') {
