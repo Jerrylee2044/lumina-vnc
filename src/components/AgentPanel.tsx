@@ -390,12 +390,25 @@ export function AgentPanel({
     const file = input.files && input.files[0];
     input.value = '';
     if (!file) return;
-    if (file.size > 256 * 1024) {
-      onNotify('变更方案文件不能超过 256 KB，请精简后再上传', 'error', 3600);
+    const lower = file.name.toLowerCase();
+    const isWord = lower.endsWith('.docx') || lower.endsWith('.doc');
+    const maxSize = isWord ? 8 * 1024 * 1024 : 256 * 1024;
+    if (file.size > maxSize) {
+      onNotify(isWord ? 'Word 变更方案文件不能超过 8 MB' : '变更方案文件不能超过 256 KB，请精简后再上传', 'error', 3600);
       return;
     }
     try {
-      const content = await file.text();
+      let content = '';
+      if (isWord) {
+        const buffer = await file.arrayBuffer();
+        const extracted = await window.lumina.agent.extractPlan(new Uint8Array(buffer), file.name);
+        if (!extracted || !extracted.ok || !extracted.text) {
+          throw new Error((extracted && extracted.error) || '解析 Word 文档失败');
+        }
+        content = extracted.text;
+      } else {
+        content = await file.text();
+      }
       if (!content.trim()) {
         onNotify('变更方案文件内容为空', 'error', 3000);
         return;
@@ -403,7 +416,7 @@ export function AgentPanel({
       setPlanDoc({ name: file.name, content: content.slice(0, 200 * 1024) });
       onNotify(`已加载变更方案：${file.name}`, 'success', 2600);
     } catch (err) {
-      onNotify(`读取变更方案失败：${errorMessage(err)}`, 'error', 3600);
+      onNotify(`读取变更方案失败：${errorMessage(err)}`, 'error', 4200);
     }
   };
 
@@ -839,7 +852,7 @@ export function AgentPanel({
               ref={planFileRef}
               type="file"
               className="agent-plan-file-input"
-              accept=".md,.markdown,.txt,.json,.yaml,.yml,.log,.plan"
+              accept=".md,.markdown,.txt,.json,.yaml,.yml,.log,.plan,.docx,.doc"
               onChange={handlePlanFileSelect}
             />
             <button
@@ -847,7 +860,7 @@ export function AgentPanel({
               className={`agent-plan-toggle agent-plan-upload ${planDoc ? 'on' : ''}`}
               onClick={() => planFileRef.current?.click()}
               disabled={running}
-              data-tooltip="上传变更方案文档：Agent 先理解方案并给出实施命令，经你人工确认后执行；高风险命令需再次确认"
+              data-tooltip="上传变更方案文档（Markdown/TXT/Word .docx）：Agent 先理解方案并给出实施命令，经你人工确认后执行；高风险命令需再次确认"
             >
               <FileUp size={12} /> {planDoc ? '更换方案' : '上传变更方案'}
             </button>

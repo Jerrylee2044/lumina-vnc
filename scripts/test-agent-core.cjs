@@ -13,6 +13,7 @@ const { FrameRing } = require('../electron/agent/frame-ring.cjs');
 const { parseBatch, parseLine, extractJsonStringField } = require('../electron/agent/commands.cjs');
 const { LuminaMcpServer } = require('../electron/agent/mcp-server.cjs');
 const { TaskChangeTracker, applyRollback, collapsePaths, resolveSftpTarget, runScript } = require('../electron/agent/rollback.cjs');
+const { extractPlanDocument, extractDocxText } = require('../electron/agent/plan-doc.cjs');
 const {
   createLocalDecider,
   createModelDecider,
@@ -1986,6 +1987,63 @@ async function main() {
           sleeper.kill('SIGKILL');
         } catch {}
       }
+    }
+
+    /* ---------------- change plan document parsing ---------------- */
+    {
+      const buildStoredDocx = (xml) => {
+        const name = Buffer.from('word/document.xml', 'utf8');
+        const data = Buffer.from(xml, 'utf8');
+        const local = Buffer.alloc(30 + name.length + data.length);
+        local.writeUInt32LE(0x04034b50, 0);
+        local.writeUInt16LE(20, 4);
+        local.writeUInt16LE(0, 6);
+        local.writeUInt16LE(0, 8);
+        local.writeUInt32LE(data.length, 18);
+        local.writeUInt32LE(data.length, 22);
+        local.writeUInt16LE(name.length, 26);
+        name.copy(local, 30);
+        data.copy(local, 30 + name.length);
+        const central = Buffer.alloc(46 + name.length);
+        central.writeUInt32LE(0x02014b50, 0);
+        central.writeUInt16LE(20, 4);
+        central.writeUInt16LE(20, 6);
+        central.writeUInt16LE(0, 8);
+        central.writeUInt16LE(0, 10);
+        central.writeUInt32LE(data.length, 20);
+        central.writeUInt32LE(data.length, 24);
+        central.writeUInt16LE(name.length, 28);
+        central.writeUInt32LE(0, 42);
+        name.copy(central, 46);
+        const eocd = Buffer.alloc(22);
+        eocd.writeUInt32LE(0x06054b50, 0);
+        eocd.writeUInt16LE(1, 8);
+        eocd.writeUInt16LE(1, 10);
+        eocd.writeUInt32LE(central.length, 12);
+        eocd.writeUInt32LE(local.length, 16);
+        return Buffer.concat([local, central, eocd]);
+      };
+      const xml = '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>步骤 1：创建目录</w:t></w:r></w:p><w:p><w:r><w:t xml:space="preserve">rm -rf /tmp/x &amp; 验证</w:t><w:tab/><w:t>末尾</w:t></w:r></w:p></w:body></w:document>';
+      const docxBuf = buildStoredDocx(xml);
+      const docx = extractPlanDocument(docxBuf, 'plan.docx');
+      const plain = extractPlanDocument(Buffer.from('# 文本方案\n执行 echo ok\n', 'utf8'), 'plan.md');
+      let legacyError = '';
+      try {
+        extractPlanDocument(Buffer.from('doc'), 'legacy.doc');
+      } catch (err) {
+        legacyError = err.message;
+      }
+      check(
+        'change plan upload accepts Word .docx documents and plain text plans',
+        docx.format === 'docx' &&
+          docx.text.includes('步骤 1：创建目录') &&
+          docx.text.includes('rm -rf /tmp/x & 验证') &&
+          docx.text.includes('\t末尾') &&
+          extractDocxText(docxBuf).includes('验证') &&
+          plain.format === 'text' && plain.text.includes('执行 echo ok') &&
+          legacyError.includes('.docx'),
+        JSON.stringify({ format: docx.format, text: docx.text.slice(0, 80), legacyError })
+      );
     }
 
     /* ---------------- audit JSONL redaction ---------------- */

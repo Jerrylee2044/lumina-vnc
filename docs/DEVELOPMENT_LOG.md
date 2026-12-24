@@ -2,7 +2,7 @@
 
 本文档按时间顺序记录 Lumina 从初始版本到当前版本的关键需求、技术决策、问题根因、实现方案与验证结果，作为开发文档（[DEVELOPMENT.md](DEVELOPMENT.md)）的补充。记录以 Git 提交与发布 tag 为依据，日期为开发日期（Asia/Shanghai）。
 
-> 记录时间范围：2026-12-19 ～ 2026-12-24。当前版本 v1.7.0。
+> 记录时间范围：2026-12-19 ～ 2026-12-24。当前版本 v1.8.0。
 
 ## 版本里程碑总览
 
@@ -154,6 +154,13 @@
 - 运行时 `AgentRuntime` 接收 `changePlan`：把方案全文注入提示词，强制开启计划模式，要求 Agent 先做必要只读核查，再通过 `exit_plan_mode` 逐条列出实施命令、涉及路径、风险与验证方式；用户批准后才退出计划模式并执行。
 - 高风险确认：`evaluatePolicy` 新增 `allowHighRiskConfirm`（仅在已批准变更方案流程生效），把原本硬拦截的 `ssh_exec` 高风险命令转为 `highRisk + requiresConfirm`；确认弹窗显示高风险提示，拒绝或未确认抛出 `high_risk_aborted` 立即中断任务；默认模式（未上传变更方案）仍保持原硬拦截策略。
 - `test-agent-core` 增至 105 项；`e2e-agent` 17 项、`test-agent-ssh` 16 项回归通过。
+
+### v1.8.0 变更方案支持 Word（.docx）格式
+
+- 新增 `electron/agent/plan-doc.cjs`：纯 Node 解析 `.docx`（ZIP 目录定位 `word/document.xml`，支持 store/deflate 解压），把段落、制表符、换行、表格单元格与 XML 实体还原为可读纯文本；旧版 `.doc` 返回明确提示，文件上限 8 MB。
+- 新增 IPC `agent:extract-plan`（main/preload/types），Agent 面板上传按钮支持 `.docx/.doc`，Word 方案解析后与文本方案走同一套变更方案确认流程。
+- 生成 Linux Mint 22.3 演示方案 Word 版：`~/Desktop/lumina-change-plan-demo.docx`。
+- `test-agent-core` 增至 106 项（含内存构造 docx 的解析回归）。
 
 ### 测试与验证演进
 

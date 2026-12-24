@@ -541,6 +541,18 @@ function registerIpc() {
       : { enabled: false, infoPath: null }
   );
   register('agent:audit', (_event, limit) => agentManager.auditLog(limit));
+  register('agent:extract-plan', (_event, input, name) => {
+    try {
+      const { extractPlanDocument } = require('./agent/plan-doc.cjs');
+      const buf = Buffer.isBuffer(input)
+        ? input
+        : Buffer.from(input instanceof Uint8Array ? input : input && input.data ? input.data : []);
+      const res = extractPlanDocument(buf, String(name || ''));
+      return { ok: true, text: res.text.slice(0, 200 * 1024), format: res.format };
+    } catch (err) {
+      return { ok: false, error: err && err.message ? err.message : String(err) };
+    }
+  });
   register('rdp:agent-command', (_event, rdpId, args) => agentManager.rdpAgentCommand(rdpId, args));
 }
 
