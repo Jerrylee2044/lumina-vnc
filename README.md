@@ -32,6 +32,7 @@ Lumina VNC 是一款基于 **Electron + React + noVNC + Guacamole/FreeRDP + Iron
 - [常见问题与排查](#常见问题与排查)
 - [已知限制](#已知限制)
 - [开发与测试](#开发与测试)
+- [开发文档与过程记录](#开发文档与过程记录)
 - [项目结构](#项目结构)
 - [贡献与反馈](#贡献与反馈)
 - [许可证与第三方声明](#许可证与第三方声明)
@@ -559,6 +560,8 @@ A：通过“设置 → 数据与安全 → 导出配置”导出连接与设置
 
 ## 开发与测试
 
+> 更完整的开发指南（环境、架构、模块地图、Agent 约定、安全基线、打包发布流程）见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)；版本演进、问题根因与决策记录见 [docs/DEVELOPMENT_LOG.md](docs/DEVELOPMENT_LOG.md)。
+
 ```bash
 npm run build              # TypeScript 检查 + Vite 生产构建
 npm run test:demo          # 演示流程端到端测试（26 项）
@@ -569,13 +572,13 @@ npm run test:monitor       # 模拟 SSH 服务器：远程资源监控采集、�
 npm run test:rdp           # RDP 连接表单、凭据保存、错误提示与连接流程（6 项）
 npm run test:rdp-agent     # Windows 版 agent-rdp RDP 引擎：画面、输入、剪贴板、特殊按键与错误提示（8 项）
 npm run test:ssh           # SSH 终端：指纹确认、xterm 交互、重连、SFTP、广播输入、跳板机（14 项）
-npm run test:agent-core    # Agent 运行时/Harness/权限模式：循环/取消/超时恢复/坐标换算/风险拦截/确认绑定/脱敏/大文件写入/无 Token 预算上限/多工具顺序/元素快照引用/OCR/等待/画面变化检测/上下文图片裁剪/最大步数 2000/并行只读/软失败/超时提示/打开远程目录/账户命令误拦截回归/进度提醒/权限规则/Plan 模式与计划审批/任务清单/LLM 上下文压缩（82 项）
+npm run test:agent-core    # Agent 核心单元：循环/取消/超时恢复/坐标换算/风险拦截/确认绑定/脱敏/大文件写入/无 Token 预算上限/多工具顺序/元素快照引用/OCR/等待/画面变化检测/上下文图片裁剪/最大步数 2000/并行只读/软失败/超时提示/打开远程目录/账户命令误拦截回归/进度提醒/权限规则/Plan 模式与计划审批/任务清单/LLM 上下文压缩/流式批量命令/帧差门控/快决策降级/语义安全类别/主机对齐/本地 MCP/任务回退（99 项）
 npm run test:agent-ssh     # Agent SSH 适配器与可见控制台执行：命令/诊断/超时/取消/路由（14 项）
 npm run test:agent         # 会话 Agent 端到端：设置（含权限规则与计划/压缩开关）、面板、确认弹窗、GUI 观察→点击→验证、Harness 网格快照与局部放大、日志导出、取消与审计（17 项）
 npm run test:agent-console # 会话 Agent SSH 控制台端到端：命令在终端中可见执行、输出实时渲染与面板标记（4 项）
 npm run test:provision     # 一键初始化远程桌面端到端测试（需要可 SSH 登录的测试目标）
 npm run test:packaged      # 已安装的打包版本冒烟测试（3 项，需先 install-local.sh）
-npm test                   # 十二项串行执行（共 234 项）
+npm test                   # 十二项串行执行（共 251 项）
 npm run mock-vnc -- --port 5901 --auth vnc --fail-first
 ```
 
@@ -592,6 +595,11 @@ npm run mock-vnc -- --port 5901 --auth vnc --fail-first
 - `scripts/e2e-monitor.cjs` 使用 `ssh2` Server 模拟 SSH 监控目标，验证资源采集、加密存储、面板层级与折叠状态。
 - `scripts/e2e-ssh.cjs` 使用两个 `ssh2` Server 模拟目标主机与跳板机，验证主机指纹确认与持久化、xterm 输入输出、PTY resize、断线重连、SFTP 入口、多会话广播输入与跳板机转发。
 - `scripts/mock-agent-rdp.cjs` 与 `scripts/e2e-rdp-agent.cjs` 在 Linux 上模拟 Windows 版 agent-rdp 的 JSON/WebSocket 流协议，验证画面渲染、鼠标键盘、剪贴板同步、特殊按键与连接失败提示。
+
+## 开发文档与过程记录
+
+- [开发文档（docs/DEVELOPMENT.md）](docs/DEVELOPMENT.md)：环境准备、仓库结构与模块地图、架构与数据流、IPC/存储约定、Agent 开发指南、测试体系、打包发布流程、安全基线与贡献约定。
+- [开发过程记录（docs/DEVELOPMENT_LOG.md）](docs/DEVELOPMENT_LOG.md)：v1.0.x → v1.6.3 的版本里程碑、关键需求、问题根因、实现方案与验证结果，以及工程经验记录。
 
 ## 项目结构
 
@@ -625,7 +633,7 @@ lumina-vnc/
 ├── scripts/                   # 构建资源、测试、安装/卸载、模拟服务
 ├── vendor/guacd/              # Linux 内置 RDP 引擎（guacd + FreeRDP 2 + 依赖库与许可证）
 ├── vendor/agent-rdp/          # Windows 内置 RDP 引擎（agent-rdp.exe + IronRDP 许可）
-├── docs/screenshots/          # README 截图
+├── docs/                      # 开发文档（DEVELOPMENT.md）、开发过程记录（DEVELOPMENT_LOG.md）与 README 截图
 ├── build/icon.png             # 应用图标
 ├── LICENSE                    # MIT 许可证
 ├── THIRD-PARTY-NOTICES.md     # 第三方组件许可声明
