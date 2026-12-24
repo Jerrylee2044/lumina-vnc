@@ -131,6 +131,10 @@ const NAMED_KEYS: Record<string, { keysym: number; code: string }> = {
   end: { keysym: 0xff57, code: 'End' },
   pageup: { keysym: 0xff55, code: 'PageUp' },
   pagedown: { keysym: 0xff56, code: 'PageDown' },
+  prior: { keysym: 0xff55, code: 'PageUp' },
+  pgup: { keysym: 0xff55, code: 'PageUp' },
+  next: { keysym: 0xff56, code: 'PageDown' },
+  pgdn: { keysym: 0xff56, code: 'PageDown' },
   insert: { keysym: 0xff63, code: 'Insert' },
   capslock: { keysym: 0xffe5, code: 'CapsLock' },
   printscreen: { keysym: 0xff61, code: 'PrintScreen' },
@@ -160,7 +164,7 @@ const NAMED_KEYS: Record<string, { keysym: number; code: string }> = {
 export function decodeKey(raw: string): DecodedKey | null {
   const name = String(raw || '').trim();
   if (!name) return null;
-  const lower = name.toLowerCase().replace(/\s+/g, '');
+  const lower = name.toLowerCase().replace(/[\s_-]+/g, '');
   if (NAMED_KEYS[lower]) {
     const def = NAMED_KEYS[lower];
     return { keysym: def.keysym, code: def.code, agentCode: def.code };

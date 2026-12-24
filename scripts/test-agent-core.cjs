@@ -144,6 +144,7 @@ async function main() {
       let scriptIndex = 0;
       const respondToItem = (item) => ({
         content: item.content || '',
+        reasoningContent: item.reasoningContent || '',
         toolCalls: (item.toolCalls || []).map((tc, i) => ({
           id: tc.id || `call_${scriptIndex}_${i}`,
           name: tc.name,
@@ -186,6 +187,7 @@ async function main() {
             if (typeof st.afterChunks === 'function') await st.afterChunks();
             return {
               content: item.content || '',
+              reasoningContent: item.reasoningContent || '',
               toolCalls: [{ id: st.id || `call_${scriptIndex}_0`, name: st.name, argumentsRaw: rawArgs, args: st.args || {}, parseError: '' }],
               usage: { total_tokens: 30 },
             };
@@ -1494,6 +1496,7 @@ async function main() {
           if (parsed.stream === true && sseRequests === 1) {
             res.writeHead(200, { 'Content-Type': 'text/event-stream' });
             const events = [
+              { choices: [{ delta: { reasoning_content: '先思考' } }] },
               { choices: [{ delta: { content: '好的' } }] },
               { choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_sse', type: 'function', function: { name: 'gui_com', arguments: '{"commands":"cli' } }] } }] },
               { choices: [{ delta: { tool_calls: [{ index: 0, function: { name: 'mands', arguments: 'ck 1 2\\nwait 1"}' } }] } }] },
@@ -1507,7 +1510,7 @@ async function main() {
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(
             JSON.stringify({
-              choices: [{ message: { role: 'assistant', content: '普通响应', tool_calls: [{ id: 'call_json', type: 'function', function: { name: 'gui_click', arguments: '{"x":1,"y":2}' } }] } }],
+              choices: [{ message: { role: 'assistant', content: '普通响应', reasoning_content: '非流式思考', tool_calls: [{ id: 'call_json', type: 'function', function: { name: 'gui_click', arguments: '{"x":1,"y":2}' } }] } }],
               usage: { total_tokens: 12 },
             })
           );
@@ -1530,10 +1533,29 @@ async function main() {
           streamed.usage && streamed.usage.total_tokens === 42 &&
           deltas.some((d) => d.type === 'content') &&
           deltas.some((d) => d.type === 'tool_call' && d.argumentsDelta) &&
+          streamed.reasoningContent === '先思考' &&
           fallback.content === '普通响应' &&
+          fallback.reasoningContent === '非流式思考' &&
           fallback.toolCalls.length === 1 &&
           fallback.toolCalls[0].args.x === 1,
-        JSON.stringify({ streamed: streamed.toolCalls.map((t) => ({ name: t.name, args: t.args })), deltas: deltas.length })
+        JSON.stringify({ streamed: streamed.toolCalls.map((t) => ({ name: t.name, args: t.args })), reasoning: streamed.reasoningContent, deltas: deltas.length })
+      );
+
+      const reasoningRun = makeRuntime({
+        script: [
+          { reasoningContent: '需要先点击页面', toolCalls: [{ name: 'gui_click', args: { x: 10, y: 10 } }] },
+          { content: '完成', toolCalls: [] },
+        ],
+        handlers: { gui_click: () => ({ success: true }) },
+        settings: { safetyMode: 'full' },
+        session: { protocol: 'vnc' },
+      });
+      const reasoningRes = await reasoningRun.runtime.run('点击并继续');
+      const echoedAssistant = reasoningRun.modelCalls[1] && reasoningRun.modelCalls[1].messages.find((m) => m.role === 'assistant' && Array.isArray(m.tool_calls));
+      check(
+        'assistant reasoning_content is preserved when sending tool-call history back to the model',
+        reasoningRes.status === 'done' && echoedAssistant && echoedAssistant.reasoning_content === '需要先点击页面',
+        JSON.stringify({ status: reasoningRes.status, reasoning: echoedAssistant && echoedAssistant.reasoning_content })
       );
     }
 

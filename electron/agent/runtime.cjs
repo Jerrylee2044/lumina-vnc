@@ -340,7 +340,8 @@ function createModelClient({ baseUrl, model, apiKey, fetchImpl, maxTokens = 2048
         }
       }
       const usage = json.usage && typeof json.usage === 'object' ? json.usage : null;
-      return { content, toolCalls, usage, rawMessage: message };
+      const reasoningContent = typeof message.reasoning_content === 'string' ? message.reasoning_content : '';
+      return { content, toolCalls, usage, reasoningContent, rawMessage: message };
     } catch (err) {
       if (err instanceof AgentCancelledError) throw err;
       if (err instanceof AgentStopError) throw err;
@@ -440,12 +441,14 @@ function createModelClient({ baseUrl, model, apiKey, fetchImpl, maxTokens = 2048
           ? message.tool_calls.map((tc) => buildToolCallFromRaw(tc))
           : [];
         const usage = json.usage && typeof json.usage === 'object' ? json.usage : null;
-        return { content, toolCalls, usage, rawMessage: message };
+        const reasoningContent = typeof message.reasoning_content === 'string' ? message.reasoning_content : '';
+        return { content, toolCalls, usage, reasoningContent, rawMessage: message };
       }
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
       let content = '';
+      let reasoningContent = '';
       const toolMap = new Map();
       let usage = null;
       const emit = (delta) => {
@@ -466,6 +469,9 @@ function createModelClient({ baseUrl, model, apiKey, fetchImpl, maxTokens = 2048
         const choice = json && Array.isArray(json.choices) ? json.choices[0] : null;
         const delta = choice && choice.delta ? choice.delta : null;
         if (!delta) return;
+        if (typeof delta.reasoning_content === 'string' && delta.reasoning_content) {
+          reasoningContent += delta.reasoning_content;
+        }
         if (typeof delta.content === 'string' && delta.content) {
           content += delta.content;
           emit({ type: 'content', text: delta.content });
@@ -522,7 +528,7 @@ function createModelClient({ baseUrl, model, apiKey, fetchImpl, maxTokens = 2048
             function: { name: entry.name, arguments: entry.argumentsRaw },
           })
         );
-      return { content, toolCalls, usage, rawMessage: null };
+      return { content, toolCalls, usage, reasoningContent, rawMessage: null };
     } catch (err) {
       if (err instanceof AgentCancelledError) throw err;
       if (err instanceof AgentStopError) throw err;
@@ -1371,6 +1377,8 @@ class AgentRuntime {
         }
 
         const assistantMessage = { role: 'assistant', content: content || null };
+        const reasoningContent = String(response && response.reasoningContent ? response.reasoningContent : '');
+        if (reasoningContent) assistantMessage.reasoning_content = reasoningContent;
         if (calls.length) {
           assistantMessage.tool_calls = calls.map((call) => ({
             id: call.id,

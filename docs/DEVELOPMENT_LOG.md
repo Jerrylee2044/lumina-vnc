@@ -2,7 +2,7 @@
 
 本文档按时间顺序记录 Lumina 从初始版本到当前版本的关键需求、技术决策、问题根因、实现方案与验证结果，作为开发文档（[DEVELOPMENT.md](DEVELOPMENT.md)）的补充。记录以 Git 提交与发布 tag 为依据，日期为开发日期（Asia/Shanghai）。
 
-> 记录时间范围：2026-12-19 ～ 2026-12-24。当前版本 v1.6.5。
+> 记录时间范围：2026-12-19 ～ 2026-12-24。当前版本 v1.6.6。
 
 ## 版本里程碑总览
 
@@ -138,6 +138,12 @@
 ### v1.6.5 RDP 小范围变化误判修复
 
 - 修复帧差门控只看平均灰度差、忽略地址栏输入/焦点切换等小范围变化的问题：新增明显变化像素占比判定（单像素差 ≥10 且占比 ≥0.2%），动作后验证等待提升到 2000ms，无进展停止阈值调整为连续 6 次；`test-agent-core` 增至 101 项。
+
+### v1.6.6 思考模式 reasoning_content 回传与按键别名修复
+
+- 模型客户端在流式（SSE `delta.reasoning_content`）与非流式响应中保留思考内容，并在构造助手工具调用消息时回传 `reasoning_content`，修复 DeepSeek 思考模式后续请求返回 HTTP 400（"The `reasoning_content` in the thinking mode must be passed back to the API"）导致任务中止的问题。
+- 补齐翻页键别名：`Next/PgDn` → PageDown、`Prior/PgUp` → PageUp，键名解析忽略空格/下划线/连字符；修复 `按下按键：Next` 报“无法识别按键”。
+- `test-agent-core` 增至 102 项。
 
 ### 测试与验证演进
 

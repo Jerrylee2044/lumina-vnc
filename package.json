@@ -1,7 +1,7 @@
 {
   "name": "lumina-vnc",
   "productName": "Lumina VNC",
-  "version": "1.6.5",
+  "version": "1.6.6",
   "description": "Lumina — 一体化远程连接、终端与 AI 会话 Agent（VNC / RDP / SSH / SFTP）",
   "main": "electron/main.cjs",
   "author": "Lumina",

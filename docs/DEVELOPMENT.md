@@ -2,7 +2,7 @@
 
 本文档面向参与 Lumina 开发与维护的工程师，覆盖环境准备、架构与模块地图、Agent 运行时约定、安全规则、测试体系、打包发布流程和常见调试方法。面向用户的安装与使用说明见根目录 [README.md](../README.md)，版本演进与问题排查记录见 [DEVELOPMENT_LOG.md](DEVELOPMENT_LOG.md)。
 
-> 当前版本：v1.6.5（2026-12-24）。项目开发目录：`/home/jerrylee/Project/Lumina`（Git 仓库）。
+> 当前版本：v1.6.6（2026-12-24）。项目开发目录：`/home/jerrylee/Project/Lumina`（Git 仓库）。
 
 ## 1. 快速开始
 
